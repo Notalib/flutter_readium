@@ -54,6 +54,8 @@ import { navIframeWindows } from "./decorations/decorationFrameUtils";
 // Iframe injection utilities
 import { injectMOBreakCSSIntoWindow, setHelperAssetUrls } from "./utils/iframeInjection";
 import { FontFamilyDeclaration, injectFontFacesIntoWindow, parseFontFamilyDeclarations } from "./fonts/FontFamilyDeclarations";
+// Zipped publications served through the service worker
+import { registerZip, revokeZip, zipIdFromVirtualUrl } from "./utils/zipStore";
 // Errors
 import { ReadiumWebError, ReadiumWebErrorCode, ResourceReadErrorReason } from "./errors/ReadiumWebError";
 
@@ -255,6 +257,7 @@ class _ReadiumReader {
       const { publication, manifestJson } = await this._pubManager.fetch(publicationURL);
       if (generation !== this._openGeneration) {
         log.info("loadAsCurrentPublication: a close or later open ran during the fetch; not installing", publicationURL);
+        // Bytes deliberately kept: a later reopen of this URL may still need them.
         return manifestJson;
       }
       this._publication = publication;
@@ -267,6 +270,33 @@ class _ReadiumReader {
       const errorMessage = error instanceof Error ? error.message : String(error);
       this._bridge.emitError("Failed to get publication: " + errorMessage);
       throw error;
+    }
+  }
+
+  /**
+   * Opens a publication from the bytes of a packaged archive: .webpub,
+   * .audiobook, .divina, or a plain image-only CBZ (a DiViNa manifest is
+   * synthesized for it). The bytes are served through the plugin's service
+   * worker at a virtual URL, so the rest of the pipeline treats it like any
+   * served publication.
+   */
+  public async openPublicationFromBytes(bytes: Uint8Array, fileName: string): Promise<string> {
+    log.info("openPublicationFromBytes", fileName);
+    // Reserve a generation before the async registration so a close or newer
+    // open that lands during it wins, instead of this older book installing later.
+    const generation = ++this._openGeneration;
+    const virtualURL = await registerZip(bytes, fileName.replace(/\.[^.]*$/, ""));
+    if (generation !== this._openGeneration) {
+      const id = zipIdFromVirtualUrl(virtualURL);
+      if (id) void revokeZip(id);
+      throw new Error("openPublicationFromBytes was superseded by a newer open or close");
+    }
+    try {
+      return await this.loadAsCurrentPublication(virtualURL);
+    } catch (err) {
+      const id = zipIdFromVirtualUrl(virtualURL);
+      if (id) void revokeZip(id);
+      throw err;
     }
   }
 
@@ -806,6 +836,8 @@ class _ReadiumReader {
     this._openGeneration++;
     this._publication = undefined;
     this._publicationURL = undefined;
+    // Byte-backed archives survive a close on purpose: apps keep the virtual
+    // URL as a book reference and reopen it. Abandoned ones expire via the sweep.
     this._close(error, false);
   }
 

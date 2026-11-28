@@ -26,6 +26,7 @@ class FakeCall {
 class FakeReadiumReader {
   static const _promiseMethods = [
     'openPublication',
+    'openPublicationFromBytes',
     'getPublication',
     'loadAsCurrentPublication',
     'goTo',
