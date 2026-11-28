@@ -8,6 +8,7 @@
 |--------|-------------|
 | `loadPublication(url)` | Parse a publication manifest without opening it for reading. Never affects the open publication. |
 | `openPublication(url)` | Open a publication for reading; required before showing [ReadiumReaderWidget] or using any navigation API. :warning: Only one publication can be open at a time. Opening the URL that is already open returns that publication without reloading it; call `closePublication()` first to reload. |
+| `openPublicationFromBytes(bytes, fileName)` | Open a packaged archive (.webpub, .audiobook, .divina, .cbz) from a byte buffer, e.g. picked with `file_picker`. Web-only; on native, write the bytes to a file and use `openPublication`. See [installation](../getting-started/installation.md#zipped-publications-optional) for the service-worker setup. |
 | `closePublication()` | Close the current publication and release native resources |
 
 ```dart

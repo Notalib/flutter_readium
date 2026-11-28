@@ -5,7 +5,15 @@
 
 import { ReadiumWebError, ReadiumWebErrorCode } from "../errors/ReadiumWebError";
 import { createLogger } from "./ReadiumPluginLogger";
-import { putZipBytes, deleteZipBytes, sweepOldZips, ZIP_PATH_SEGMENT, SW_FILE_NAME } from "./zipVirtual";
+import {
+  putZipBytes,
+  deleteZipBytes,
+  sweepOldZips,
+  getZipRecord,
+  zipCacheName,
+  ZIP_PATH_SEGMENT,
+  SW_FILE_NAME,
+} from "./zipVirtual";
 
 const log = createLogger("ZipStore");
 
@@ -76,7 +84,34 @@ export async function registerZip(bytes: Uint8Array, title?: string): Promise<st
   await sweepOldZips(ORPHAN_ZIP_MAX_AGE_MS).catch((err) => log.warn("zip sweep failed", err));
   const id = crypto.randomUUID();
   await putZipBytes(id, bytes, title);
+  // Reclaim disposable caches after the write, so the new pick (ts = now)
+  // always survives the cap. Best-effort: a failed sweep must not fail the open.
+  await sweepZipCaches().catch((err) => log.warn("zip cache sweep failed", err));
   return new URL(`${ZIP_PATH_SEGMENT}/${id}/`, document.baseURI).href;
+}
+
+/** Unpacked archives to keep on disk; older ones re-unpack from IndexedDB if reopened. */
+const ZIP_CACHE_MAX = 3;
+
+/**
+ * Zip caches are disposable copies of IndexedDB records: drop caches whose
+ * bytes are gone, then keep only the newest `ZIP_CACHE_MAX` by record ts.
+ * Deleting one costs a re-unpack on the next fetch, never data.
+ */
+export async function sweepZipCaches(): Promise<void> {
+  const cacheNames = (await caches.keys()).filter((cacheName) => cacheName.startsWith(`${ZIP_PATH_SEGMENT}/`));
+  const alive: { id: string; ts: number }[] = [];
+  for (const cacheName of cacheNames) {
+    const id = cacheName.slice(ZIP_PATH_SEGMENT.length + 1);
+    const record = await getZipRecord(id);
+    if (record) {
+      alive.push({ id, ts: record.ts });
+    } else {
+      await caches.delete(cacheName);
+    }
+  }
+  alive.sort((a, b) => b.ts - a.ts);
+  for (const stale of alive.slice(ZIP_CACHE_MAX)) await caches.delete(zipCacheName(stale.id));
 }
 
 /** Archives untouched for this long are assumed abandoned by a closed tab. */
@@ -88,10 +123,11 @@ export function zipIdFromVirtualUrl(url: string): string | undefined {
   return match ? match[1] : undefined;
 }
 
-/** Drops the bytes from IndexedDB and tells the service worker to evict its unpacked copy. */
+/** Drops the archive's bytes and its unpacked cache, and tells the service worker to do the same. */
 export async function revokeZip(id: string): Promise<void> {
   try {
     await deleteZipBytes(id);
+    await caches.delete(zipCacheName(id));
     navigator.serviceWorker?.controller?.postMessage({ type: "revoke-zip", id });
   } catch (err) {
     log.warn("Failed to revoke zip", id, err);

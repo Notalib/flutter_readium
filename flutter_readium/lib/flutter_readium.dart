@@ -107,7 +107,7 @@ class FlutterReadium {
 
   /// Opens a publication from the bytes of a packaged archive (.webpub, .audiobook,
   /// .divina, .cbz), e.g. a file picked with `file_picker`. [fileName] supplies the
-  /// extension used to identify the format.
+  /// display title for archives without a manifest.
   ///
   /// Web-only, and there it requires the plugin's service worker to be served by
   /// the app; see docs/getting-started/installation.md. On iOS and Android these

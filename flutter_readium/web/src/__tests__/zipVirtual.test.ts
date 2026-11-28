@@ -4,9 +4,9 @@ import {
   unzipEntries,
   stripCommonRoot,
   normalizeHref,
-  findEntry,
+  findEntryName,
+  encodeEntryName,
   contentTypeFor,
-  parseRange,
 } from "../utils/zipVirtual";
 
 describe("unzipEntries", () => {
@@ -41,6 +41,23 @@ describe("unzipEntries", () => {
   it("throws for non-zip bytes", () => {
     expect(() => unzipEntries(strToU8("not a zip"))).toThrow(/Not a valid zip/);
   });
+
+  it("throws for EPUB bytes instead of synthesizing an image gallery", () => {
+    const bytes = zipSync({
+      mimetype: strToU8("application/epub+zip"),
+      "META-INF/container.xml": strToU8("<container/>"),
+      "OEBPS/cover.png": strToU8("img"),
+    });
+    expect(() => unzipEntries(bytes)).toThrow(/EPUB/);
+  });
+
+  it("keeps a manifest-bearing archive valid inside an EPUB-style container", () => {
+    const bytes = zipSync({
+      mimetype: strToU8("application/epub+zip"),
+      "manifest.json": strToU8("{}"),
+    });
+    expect([...unzipEntries(bytes).keys()].sort()).toEqual(["manifest.json", "mimetype"]);
+  });
 });
 
 describe("normalizeHref", () => {
@@ -55,26 +72,33 @@ describe("normalizeHref", () => {
   });
 });
 
-describe("findEntry", () => {
+describe("findEntryName", () => {
   const entries = new Map<string, Uint8Array>([
     ["manifest.json", strToU8("{}")],
     ["OEBPS/Chapter One.xhtml", strToU8("x")],
   ]);
 
   it("finds exact hrefs", () => {
-    expect(findEntry(entries, "manifest.json")).toBeDefined();
+    expect(findEntryName(entries, "manifest.json")).toBe("manifest.json");
   });
 
   it("finds percent-encoded hrefs", () => {
-    expect(findEntry(entries, "OEBPS/Chapter%20One.xhtml")).toBeDefined();
+    expect(findEntryName(entries, "OEBPS/Chapter%20One.xhtml")).toBe("OEBPS/Chapter One.xhtml");
   });
 
   it("finds case-insensitively as a fallback", () => {
-    expect(findEntry(entries, "oebps/chapter one.xhtml")).toBeDefined();
+    expect(findEntryName(entries, "oebps/chapter one.xhtml")).toBe("OEBPS/Chapter One.xhtml");
   });
 
   it("returns undefined for unknown hrefs", () => {
-    expect(findEntry(entries, "missing.xhtml")).toBeUndefined();
+    expect(findEntryName(entries, "missing.xhtml")).toBeUndefined();
+  });
+});
+
+describe("encodeEntryName", () => {
+  it("encodes each path segment so special characters stay in one file", () => {
+    expect(encodeEntryName("images/page#1.png")).toBe("images/page%231.png");
+    expect(encodeEntryName("chap 1.xhtml")).toBe("chap%201.xhtml");
   });
 });
 
@@ -100,17 +124,5 @@ describe("stripCommonRoot", () => {
   });
 });
 
-describe("parseRange", () => {
-  it.each([
-    ["bytes=0-99", 1000, [0, 99] as [number, number]],
-    ["bytes=500-", 1000, [500, 999] as [number, number]],
-    ["bytes=-200", 1000, [800, 999] as [number, number]],
-    ["bytes=900-2000", 1000, [900, 999] as [number, number]],
-    ["bytes=1000-", 1000, null],
-    ["bytes=200-100", 1000, null],
-    ["bytes=-0", 1000, null],
-    ["items=0-10", 1000, null],
-  ])("parses %s against size %i as %s", (range, size, expected) => {
-    expect(parseRange(range, size)).toEqual(expected);
-  });
-});
+// Range/206 handling is delegated to the browser's Cache API; it is verified
+// in the browser E2E run (bin/integration_test_web), not in unit tests.
