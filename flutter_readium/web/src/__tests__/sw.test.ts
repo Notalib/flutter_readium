@@ -1,7 +1,7 @@
 import { zipSync, strToU8 } from "fflate";
 
 // Installs the `self`, IndexedDB and Cache Storage stubs; must load before "./sw".
-import { listeners, idbData, cachesStore } from "./swScopeStub";
+import { listeners, idbData, cachesStore, cachePuts } from "./swScopeStub";
 import "../sw";
 
 const ZIP_ID = "id-1";
@@ -10,10 +10,19 @@ const zipBytes = zipSync({
   "images/cover.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
 });
 
-async function fetchVirtual(path: string, method = "GET"): Promise<Response> {
+async function fetchVirtual(
+  path: string,
+  init?: { method?: string; fetchDest?: string }
+): Promise<Response> {
+  const url = `https://app.example${path}`;
+  // Sec-Fetch-* names are forbidden request headers, so the Request constructor
+  // would drop them; the worker only reads url/method/headers, so a shim works.
+  const request = init?.fetchDest
+    ? ({ url, method: init.method ?? "GET", headers: new Headers({ "sec-fetch-dest": init.fetchDest }) } as unknown as Request)
+    : new Request(url, { method: init?.method });
   const respondWith: Promise<Response>[] = [];
   listeners.get("fetch")!({
-    request: new Request(`https://app.example${path}`, { method }),
+    request,
     respondWith: (r: Promise<Response>) => respondWith.push(r),
   });
   if (respondWith.length === 0) return new Response("not-handled", { status: 599 });
@@ -30,6 +39,7 @@ async function fetchFollowingRedirect(path: string): Promise<Response> {
 beforeEach(() => {
   idbData.clear();
   cachesStore.clear();
+  cachePuts.length = 0;
   idbData.set(ZIP_ID, { bytes: zipBytes, title: "Zipped", ts: Date.now() });
 });
 
@@ -61,7 +71,7 @@ describe("service worker fetch handling", () => {
   });
 
   it("answers HEAD with headers and no body", async () => {
-    const response = await fetchVirtual(`/readium-zip/${ZIP_ID}/manifest.json`, "HEAD");
+    const response = await fetchVirtual(`/readium-zip/${ZIP_ID}/manifest.json`, { method: "HEAD" });
     expect(response.status).toBe(200);
     expect(response.headers.get("Content-Type")).toBe("application/json");
     expect(await response.text()).toBe("");
@@ -119,6 +129,25 @@ describe("service worker fetch handling", () => {
     ]);
     expect(Array.from(new Uint8Array(await (await fetchVirtual("/readium-zip/hash-cbz/page%231.png")).arrayBuffer()))).toEqual([1]);
     expect(Array.from(new Uint8Array(await (await fetchVirtual("/readium-zip/hash-cbz/page%232.png")).arrayBuffer()))).toEqual([2]);
+  });
+
+  it("unpacks a fresh archive once for concurrent requests", async () => {
+    // A manifest plus its resource arriving together must share one decompress,
+    // not each unpack the whole archive: two entries, so two puts total.
+    const [manifest, image] = await Promise.all([
+      fetchVirtual(`/readium-zip/${ZIP_ID}/manifest.json`),
+      fetchVirtual(`/readium-zip/${ZIP_ID}/images/cover.png`),
+    ]);
+    expect(manifest.status).toBe(200);
+    expect(image.status).toBe(200);
+    expect(cachePuts).toHaveLength(2);
+  });
+
+  it("refuses to serve an archive entry as a top-level document", async () => {
+    const response = await fetchVirtual(`/readium-zip/${ZIP_ID}/manifest.json`, { fetchDest: "document" });
+    expect(response.status).toBe(403);
+    // The navigator's iframes still work.
+    expect((await fetchVirtual(`/readium-zip/${ZIP_ID}/images/cover.png`, { fetchDest: "iframe" })).status).toBe(200);
   });
 
   it("leaves unrelated requests to the network", async () => {

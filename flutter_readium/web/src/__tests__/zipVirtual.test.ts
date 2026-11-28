@@ -1,4 +1,4 @@
-import { zipSync, strToU8 } from "fflate";
+import { zipSync, strToU8, strFromU8 } from "fflate";
 
 import {
   unzipEntries,
@@ -28,6 +28,26 @@ describe("unzipEntries", () => {
     });
     const entries = unzipEntries(bytes);
     expect([...entries.keys()].sort()).toEqual(["cover.jpg", "manifest.json"]);
+  });
+
+  it("drops macOS packaging cruft so it neither blocks the root strip nor becomes a page", () => {
+    const withRoot = zipSync({
+      "book/manifest.json": strToU8("{}"),
+      "book/page.jpg": strToU8("img"),
+      "__MACOSX/book/._page.jpg": strToU8("resource fork"),
+      "__MACOSX/._book": new Uint8Array(0),
+      ".DS_Store": strToU8("ds"),
+    });
+    expect([...unzipEntries(withRoot).keys()].sort()).toEqual(["manifest.json", "page.jpg"]);
+
+    const plainCbz = zipSync({
+      "page-1.jpg": strToU8("img"),
+      "._page-1.jpg": strToU8("resource fork"),
+    });
+    const readingOrder = (JSON.parse(strFromU8(unzipEntries(plainCbz).get("manifest.json")!)).readingOrder as {
+      href: string;
+    }[]).map((link) => link.href);
+    expect(readingOrder).toEqual(["page-1.jpg"]);
   });
 
   it("keeps layout when entries live at the root", () => {

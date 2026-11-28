@@ -67,7 +67,13 @@ scope.addEventListener("fetch", (evt) => {
   if (!match) return;
   // NOTE: archive content is served on the app's origin, so HTML/SVG entries
   // can run scripts there like any served web publication. Only open archives
-  // from sources the user trusts.
+  // from sources the user trusts. The navigator loads documents in iframes
+  // (sec-fetch-dest iframe/frame), so refusing top-level navigations keeps
+  // the reader working while blocking "open this entry as a page" escalation.
+  if (request.headers.get("sec-fetch-dest") === "document") {
+    evt.respondWith(Promise.resolve(forbiddenNavigation()));
+    return;
+  }
   evt.respondWith(serve(match[1], request));
 });
 
@@ -76,23 +82,22 @@ async function serve(id: string, request: Request): Promise<Response> {
   const hit = await cache.match(request, { ignoreSearch: true });
   if (hit) return forMethod(request, hit);
 
-  const record = await getZipRecord(id);
-  if (!record) return notFound(`unknown publication id: ${id}`);
+  const base = new URL(`/${ZIP_PATH_SEGMENT}/${id}/`, request.url);
+  // Concurrent first requests (a manifest plus its resources) share one unpack.
+  let inflight = populating.get(id);
+  if (!inflight) {
+    inflight = populate(id, cache, base);
+    populating.set(id, inflight);
+    void inflight.catch(() => {}).then(() => populating.delete(id));
+  }
   let entries: ZipEntries;
   try {
-    entries = unzipEntries(record.bytes, record.title);
+    const filled = await inflight;
+    if (!filled) return notFound(`unknown publication id: ${id}`);
+    entries = filled;
   } catch (err) {
     return new Response(String(err), { status: 415 });
   }
-  const base = new URL(`/${ZIP_PATH_SEGMENT}/${id}/`, request.url);
-  await Promise.all(
-    [...entries].map(([entryName, data]) =>
-      cache.put(
-        new URL(encodeEntryName(entryName), base),
-        new Response(data as BlobPart, { headers: { "Content-Type": contentTypeFor(entryName) } })
-      )
-    )
-  );
   const refilled = await cache.match(request, { ignoreSearch: true });
   if (refilled) return forMethod(request, refilled);
   // Hrefs that don't match their entry byte-for-byte (case, %2E, a stray %):
@@ -101,6 +106,30 @@ async function serve(id: string, request: Request): Promise<Response> {
   const entryName = findEntryName(entries, href);
   if (entryName) return Response.redirect(new URL(encodeEntryName(entryName), base).href, 302);
   return notFound(`no zip entry for: ${href}`);
+}
+
+/** Unpacks an archive into the cache once; resolves null when its bytes are gone. */
+const populating = new Map<string, Promise<ZipEntries | null>>();
+
+function populate(id: string, cache: Cache, base: URL): Promise<ZipEntries | null> {
+  return (async () => {
+    const record = await getZipRecord(id);
+    if (!record) return null;
+    const entries = unzipEntries(record.bytes, record.title);
+    await Promise.all(
+      [...entries].map(([entryName, data]) =>
+        cache.put(
+          new URL(encodeEntryName(entryName), base),
+          new Response(data as BlobPart, { headers: { "Content-Type": contentTypeFor(entryName) } })
+        )
+      )
+    );
+    return entries;
+  })();
+}
+
+function forbiddenNavigation(): Response {
+  return new Response("Zipped publication entries cannot be opened as top-level documents.", { status: 403 });
 }
 
 function forMethod(request: Request, response: Response): Response {

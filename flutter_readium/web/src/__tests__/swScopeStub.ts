@@ -12,6 +12,9 @@ export const idbData = new Map<string, unknown>();
 /** Cache Storage stub: name → URL key → Response. */
 export const cachesStore = new Map<string, Map<string, Response>>();
 
+/** Every cache.put target, so tests can count how often an archive was unpacked. */
+export const cachePuts: string[] = [];
+
 class FakeCache {
   constructor(private readonly entries: Map<string, Response>) {}
 
@@ -30,7 +33,9 @@ class FakeCache {
   }
 
   async put(request: Request | string | URL, response: Response): Promise<void> {
-    this.entries.set(`GET ${this.urlOf(request).href}`, response.clone());
+    const url = this.urlOf(request);
+    cachePuts.push(url.href);
+    this.entries.set(`GET ${url.href}`, response.clone());
   }
 
   async delete(request: Request | string | URL): Promise<boolean> {
