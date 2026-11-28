@@ -34,7 +34,7 @@ export type ZipEntries = Map<string, Uint8Array>;
 export function unzipEntries(bytes: Uint8Array, title?: string): ZipEntries {
   let raw: Record<string, Uint8Array>;
   try {
-    raw = unzipSync(bytes, { filter: (file) => !file.name.endsWith("/") });
+    raw = unzipSync(bytes, { filter: (file) => !file.name.endsWith("/") && !isArchiveCruft(file.name) });
   } catch (err) {
     throw new Error(`Not a valid zip archive: ${err instanceof Error ? err.message : err}`);
   }
@@ -51,6 +51,13 @@ export function unzipEntries(bytes: Uint8Array, title?: string): ZipEntries {
     synthesizeImageManifest(stripped, title);
   }
   return stripped;
+}
+
+/** macOS packaging cruft: AppleDouble resources, folder metadata. Left in, `._page.jpg`
+ * becomes an unreadable page and `__MACOSX/` stops the wrapping folder from being stripped. */
+function isArchiveCruft(entryName: string): boolean {
+  const base = entryName.split("/").pop() ?? "";
+  return entryName.startsWith("__MACOSX/") || base === ".DS_Store" || base.startsWith("._");
 }
 
 const IMAGE_EXTENSIONS = new Set(["jpg", "jpeg", "png", "gif", "svg", "webp", "avif"]);
