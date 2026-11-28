@@ -84,6 +84,10 @@ class MockFlutterReadiumPlatform with MockPlatformInterfaceMixin implements Flut
   Future<Publication> openPublication(String pubUrl) async => _maybeThrow('openPublication', _pub('Opened'));
 
   @override
+  Future<Publication> openPublicationFromBytes(Uint8List bytes, String fileName) async =>
+      _maybeThrow('openPublicationFromBytes', _pub('OpenedFromBytes'));
+
+  @override
   Future<void> closePublication() async {}
 
   @override
@@ -263,6 +267,13 @@ void main() {
     test('returns a publication with the mock title', () async {
       final pub = await reader.openPublication('https://example.com/book.epub');
       expect(pub.metadata.title, 'Opened');
+    });
+  });
+
+  group('openPublicationFromBytes', () {
+    test('returns a publication with the mock title', () async {
+      final pub = await reader.openPublicationFromBytes(Uint8List(0), 'book.webpub');
+      expect(pub.metadata.title, 'OpenedFromBytes');
     });
   });
 

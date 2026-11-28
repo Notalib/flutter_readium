@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -33,6 +34,10 @@ class BookshelfPageState extends State<BookshelfPage> {
   // URLs of publications picked from the device; opened in place (never copied
   // into app storage) and persisted across restarts by PickedBooksStore.
   final Set<String> _pickedUrls = {};
+
+  /// Display names for web byte-picks, keyed by their virtual URL. The URL
+  /// ends in `manifest.json`, so without this the shelf cannot tell books apart.
+  final Map<String, String> _pickedNames = {};
 
   @override
   void initState() {
@@ -205,7 +210,7 @@ class BookshelfPageState extends State<BookshelfPage> {
                           ),
                         ),
                 ),
-                if (!kIsWeb) _buildAddBookCard(context),
+                _buildAddBookCard(context),
               ],
             ),
     ),
@@ -262,20 +267,39 @@ class BookshelfPageState extends State<BookshelfPage> {
 
   /// Opens the OS file picker and, on success, adds the picked publication to
   /// the shelf in place (no copy into app storage) and persists its URL.
+  /// On web, zip-packaged publications are picked as bytes and opened through
+  /// the plugin's service worker, which serves them at a session-local URL.
   Future<void> _pickAndAddPublication() async {
     try {
-      final url = await DeviceFileImporter.pickPublicationUrl();
-      if (url == null) return; // User canceled.
+      final Publication publication;
+      final String url;
+      if (kIsWeb) {
+        final picked = await DeviceFileImporter.pickPublicationBytes();
+        if (picked == null) return; // User canceled.
+        publication = await _flutterReadiumPlugin.openPublicationFromBytes(picked.bytes, picked.name);
+        final virtualUrl = publication.links.firstWhereOrNull((final link) => link.rels.contains('self'))?.href;
+        if (virtualUrl == null) {
+          _toast('Could not open the selected file as a publication');
+          return;
+        }
+        url = virtualUrl;
+        _pickedNames[url] = picked.name;
+      } else {
+        final pickedUrl = await DeviceFileImporter.pickPublicationUrl();
+        if (pickedUrl == null) return; // User canceled.
+        url = pickedUrl;
+        final loaded = await loadPublicationFromUrl(url);
+        if (loaded == null) {
+          _toast('Could not open the selected file as a publication');
+          return;
+        }
+        publication = loaded;
+      }
       if (_pickedUrls.contains(url)) {
         _toast('Publication is already on the bookshelf');
         return;
       }
-      final publication = await loadPublicationFromUrl(url);
-      if (publication == null) {
-        _toast('Could not open the selected file as a publication');
-        return;
-      }
-      await PickedBooksStore.add(url);
+      if (!kIsWeb) await PickedBooksStore.add(url); // The virtual URL does not survive a reload.
       if (!mounted) return;
       setState(() {
         _pickedUrls.add(url);
@@ -433,7 +457,7 @@ class BookshelfPageState extends State<BookshelfPage> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'File: ${publicationUrl.split('/').last}',
+                            'File: ${_pickedNames[publicationUrl] ?? publicationUrl.split('/').last}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context).textTheme.bodySmall?.copyWith(

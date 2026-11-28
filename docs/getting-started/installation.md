@@ -183,7 +183,7 @@ Run once from your app root after installing the package:
 dart run flutter_readium:copy_js_file <dest_dir>
 ```
 
-This copies `readiumReader.js` into your chosen `dest_dir`. We recommend using the `web/` directory.
+This copies `readiumReader.js` — and `readiumZipServiceWorker.js`, needed to open zipped publications (see below) — into your chosen `dest_dir`. We recommend using the `web/` directory.
 
 ### Add script tags to index.html
 
@@ -195,6 +195,12 @@ This copies `readiumReader.js` into your chosen `dest_dir`. We recommend using t
   <script src="readiumReader.js" defer></script>
 </head>
 ```
+
+### Zipped publications (optional)
+
+To open `.webpub`/`.audiobook`/`.divina`/`.cbz` archives picked as local files (`openPublicationFromBytes`), the plugin registers `readiumZipServiceWorker.js` as a service worker that serves the archive contents over HTTP. It must be served from the app's base directory (where `index.html` lives) on a secure origin (HTTPS or localhost) — a service worker cannot control pages above its own directory, so if you copied the bundles to a custom directory, this file must also be reachable from the base. The worker controls the whole origin, so an app that ships its own service worker gets a clear error instead of having it replaced — such apps must either serve the plugin's handler from their own worker or skip this feature. Apps that never open picked archives can ignore it.
+
+Archive content is served on your origin, so HTML or SVG entries in an opened archive can run scripts there like any served web publication — only open archives from sources the user trusts.
 
 ## Verification
 

@@ -1,6 +1,8 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:android_file_picker/android_file_picker.dart';
+import 'package:collection/collection.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:logging/logging.dart';
@@ -9,11 +11,21 @@ import 'package:path/path.dart' as path;
 final _log = Logger('DeviceFileImporter');
 
 /// Extensions the Readium toolkits can open as self-contained publications.
-/// Deliberately excludes bare `manifest.json`/`.zip`: their resources only
-/// resolve relative to a served origin, not from a picked file on disk.
+/// Bare `manifest.json` stays excluded: its resources only resolve relative to
+/// a served origin. The zip formats (.webpub/.audiobook/.divina/.cbz) open
+/// from picked bytes on web via `openPublicationFromBytes`; on native they
+/// open through the URL path below.
 const supportedPublicationExtensions = [
   'epub',
   'pdf',
+  'webpub',
+  'audiobook',
+  'divina',
+  'cbz',
+];
+
+/// Zip-packaged formats the web plugin unpacks in the browser.
+const webBytePublicationExtensions = [
   'webpub',
   'audiobook',
   'divina',
@@ -69,6 +81,28 @@ class DeviceFileImporter {
     final url = file.path ?? file.uri.toString();
     _log.info('Picked publication: $url');
     return url;
+  }
+
+  /// Web variant of [pickPublicationUrl]: returns the picked archive's bytes
+  /// and name for `openPublicationFromBytes`. Only the zip-packaged formats
+  /// are offered; EPUB/PDF cannot be opened from bytes on web.
+  static Future<({Uint8List bytes, String name})?> pickPublicationBytes() async {
+    final files = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: webBytePublicationExtensions,
+    );
+    final file = files.singleOrNull;
+    if (file == null) {
+      _log.info('User canceled the file picker');
+      return null;
+    }
+    final extension = path.extension(file.name).replaceFirst('.', '').toLowerCase();
+    if (!webBytePublicationExtensions.contains(extension)) {
+      throw UnsupportedFormatException(file.name);
+    }
+    final bytes = await file.readAsBytes();
+    _log.info('Picked publication bytes: ${file.name} (${bytes.length} bytes)');
+    return (bytes: bytes, name: file.name);
   }
 
   /// Whether [url] points at a still-accessible picked publication. iOS temp
