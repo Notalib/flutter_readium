@@ -123,7 +123,7 @@ abstract class FlutterReadiumPlatform extends PlatformInterface {
   );
 
   /// Opens a publication from the bytes of a packaged archive (.webpub, .audiobook,
-  /// .divina, .cbz). [fileName] supplies the extension used to identify the format.
+  /// .divina, .cbz). [fileName] supplies the display title for archives without a manifest.
   ///
   /// Web-only: native platforms open these archives from a URL, so callers with
   /// bytes there should write them to a file and use [openPublication].

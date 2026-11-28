@@ -13,6 +13,16 @@ import { unzipSync, strToU8 } from "fflate";
 /** URL path segment under which zipped publications are served. */
 export const ZIP_PATH_SEGMENT = "readium-zip";
 
+/** Entry name as a URL path: encode each segment so `page#1.png` stays one file. */
+export function encodeEntryName(entryName: string): string {
+  return entryName.split("/").map(encodeURIComponent).join("/");
+}
+
+/** Cache Storage name under which the service worker serves one archive's entries. */
+export function zipCacheName(id: string): string {
+  return `${ZIP_PATH_SEGMENT}/${id}`;
+}
+
 /** File name the service worker is served under, next to readiumReader.js. */
 export const SW_FILE_NAME = "readiumZipServiceWorker.js";
 
@@ -32,6 +42,12 @@ export function unzipEntries(bytes: Uint8Array, title?: string): ZipEntries {
   if (entries.size === 0) throw new Error("Zip archive is empty");
   const stripped = stripCommonRoot(entries);
   if (![...stripped.keys()].some((n) => normalizeHref(n).toLowerCase() === "manifest.json")) {
+    // EPUBs are zips too; synthesizing a comic manifest from their images would
+    // silently open a gallery of icons instead of the book. Archives that do
+    // carry a manifest stay valid even inside an EPUB-style container.
+    if ([...stripped.keys()].some((n) => n === "mimetype" || n.startsWith("META-INF/"))) {
+      throw new Error("Opening EPUBs from bytes is not supported yet; open them from a URL instead");
+    }
     synthesizeImageManifest(stripped, title);
   }
   return stripped;
@@ -58,7 +74,7 @@ function synthesizeImageManifest(entries: ZipEntries, title?: string): void {
     // Entry names go through the URL layer, so encode each path segment:
     // `page#1.png` must not truncate to `page`. The SW decodes before lookup.
     readingOrder: images.map((entryName) => ({
-      href: entryName.split("/").map(encodeURIComponent).join("/"),
+      href: encodeEntryName(entryName),
       type: contentTypeFor(entryName),
     })),
   };
@@ -91,18 +107,16 @@ export function normalizeHref(href: string): string {
   return href2.replace(/^(\.\/|\/)+/, "");
 }
 
-/** Finds a zip entry for a manifest href: exact, then normalized, then case-insensitive.
+/** Finds the zip entry name for a manifest href: exact, then normalized, then case-insensitive.
  * Only the href loses its query/fragment (EPUB selectors); entry names keep them,
  * or `page#1.png` and `page#2.png` would collide. */
-export function findEntry(entries: ZipEntries, href: string): Uint8Array | undefined {
-  const exact = entries.get(href);
-  if (exact) return exact;
+export function findEntryName(entries: ZipEntries, href: string): string | undefined {
+  if (entries.has(href)) return href;
   const normalized = normalizeHref(href);
-  const byName = entries.get(normalized);
-  if (byName) return byName;
+  if (entries.has(normalized)) return normalized;
   const lower = normalized.toLowerCase();
-  for (const [entryName, data] of entries) {
-    if (entryName.replace(/^(\.\/|\/)+/, "").toLowerCase() === lower) return data;
+  for (const entryName of entries.keys()) {
+    if (entryName.replace(/^(\.\/|\/)+/, "").toLowerCase() === lower) return entryName;
   }
   return undefined;
 }
@@ -145,28 +159,6 @@ const CONTENT_TYPES: Record<string, string> = {
 export function contentTypeFor(entryName: string): string {
   const ext = entryName.split(".").pop()?.toLowerCase() ?? "";
   return CONTENT_TYPES[ext] ?? "application/octet-stream";
-}
-
-/** Parses a `bytes=start-end` range into an inclusive [start, end], or null if unsatisfiable. */
-export function parseRange(range: string, size: number): [number, number] | null {
-  const match = range.match(/^bytes=(\d*)-(\d*)$/);
-  if (!match) return null;
-  const [, rawStart, rawEnd] = match;
-  if (rawStart === "" && rawEnd === "") return null;
-  let start: number;
-  let end: number;
-  if (rawStart === "") {
-    // Suffix range: last N bytes.
-    const n = Number(rawEnd);
-    if (!Number.isFinite(n) || n <= 0) return null;
-    start = Math.max(size - n, 0);
-    end = size - 1;
-  } else {
-    start = Number(rawStart);
-    end = rawEnd === "" ? size - 1 : Number(rawEnd);
-  }
-  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= size) return null;
-  return [start, Math.min(end, size - 1)];
 }
 
 // --- IndexedDB store shared by the page and the service worker ---

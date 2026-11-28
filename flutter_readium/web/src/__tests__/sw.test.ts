@@ -1,7 +1,7 @@
 import { zipSync, strToU8 } from "fflate";
 
-// Installs the `self` and IndexedDB stubs; must load before "./sw".
-import { listeners, idbData } from "./swScopeStub";
+// Installs the `self`, IndexedDB and Cache Storage stubs; must load before "./sw".
+import { listeners, idbData, cachesStore } from "./swScopeStub";
 import "../sw";
 
 const ZIP_ID = "id-1";
@@ -10,17 +10,26 @@ const zipBytes = zipSync({
   "images/cover.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
 });
 
-async function fetchVirtual(path: string, headers: Record<string, string> = {}): Promise<Response> {
+async function fetchVirtual(path: string, method = "GET"): Promise<Response> {
   const respondWith: Promise<Response>[] = [];
   listeners.get("fetch")!({
-    request: new Request(`https://app.example${path}`, { headers }),
+    request: new Request(`https://app.example${path}`, { method }),
     respondWith: (r: Promise<Response>) => respondWith.push(r),
   });
   if (respondWith.length === 0) return new Response("not-handled", { status: 599 });
   return respondWith[0];
 }
 
+/** Follows the SW's 302 bounce for hrefs that don't match an entry byte-for-byte. */
+async function fetchFollowingRedirect(path: string): Promise<Response> {
+  const first = await fetchVirtual(path);
+  if (first.status !== 302) return first;
+  return fetchVirtual(new URL(first.headers.get("location")!).pathname);
+}
+
 beforeEach(() => {
+  idbData.clear();
+  cachesStore.clear();
   idbData.set(ZIP_ID, { bytes: zipBytes, title: "Zipped", ts: Date.now() });
 });
 
@@ -32,22 +41,30 @@ describe("service worker fetch handling", () => {
     expect(await response.json()).toEqual({ metadata: { title: "Zipped" } });
   });
 
-  it("percent-decodes hrefs", async () => {
-    const response = await fetchVirtual(`/readium-zip/${ZIP_ID}/images/cover%2Epng`);
+  it("bounces over-encoded hrefs to the canonical entry URL", async () => {
+    const response = await fetchFollowingRedirect(`/readium-zip/${ZIP_ID}/images/cover%2Epng`);
     expect(response.status).toBe(200);
     expect(response.headers.get("Content-Type")).toBe("image/png");
   });
 
-  it("serves byte ranges with 206", async () => {
-    const response = await fetchVirtual(`/readium-zip/${ZIP_ID}/images/cover.png`, { Range: "bytes=1-2" });
-    expect(response.status).toBe(206);
-    expect(response.headers.get("Content-Range")).toBe("bytes 1-2/4");
-    expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([0x50, 0x4e]));
+  it("bounces case-mismatched hrefs to the canonical entry URL", async () => {
+    const response = await fetchFollowingRedirect(`/readium-zip/${ZIP_ID}/IMAGES/COVER.PNG`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toBe("image/png");
   });
 
-  it("answers an unsatisfiable range with 416", async () => {
-    const response = await fetchVirtual(`/readium-zip/${ZIP_ID}/images/cover.png`, { Range: "bytes=9-" });
-    expect(response.status).toBe(416);
+  it("serves a raw href whose percent sequence is malformed", async () => {
+    const rawZip = zipSync({ "bad%zz.xhtml": strToU8("<html/>"), "manifest.json": strToU8('{"metadata":{"title":"t"}}') });
+    idbData.set("raw-zip", { bytes: rawZip, ts: Date.now() });
+    const response = await fetchFollowingRedirect("/readium-zip/raw-zip/bad%zz.xhtml");
+    expect(response.status).toBe(200);
+  });
+
+  it("answers HEAD with headers and no body", async () => {
+    const response = await fetchVirtual(`/readium-zip/${ZIP_ID}/manifest.json`, "HEAD");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toBe("application/json");
+    expect(await response.text()).toBe("");
   });
 
   it("404s unknown publications and entries", async () => {
@@ -55,11 +72,16 @@ describe("service worker fetch handling", () => {
     expect((await fetchVirtual(`/readium-zip/${ZIP_ID}/missing.xhtml`)).status).toBe(404);
   });
 
-  it("serves a raw href whose percent sequence is malformed", async () => {
-    const rawZip = zipSync({ "bad%zz.xhtml": strToU8("<html/>"), "manifest.json": strToU8('{"metadata":{"title":"t"}}') });
-    idbData.set("raw-zip", { bytes: rawZip, ts: Date.now() });
-    const response = await fetchVirtual("/readium-zip/raw-zip/bad%zz.xhtml");
-    expect(response.status).toBe(200);
+  it("rejects EPUB bytes with a clear 415 instead of a fake image gallery", async () => {
+    const epub = zipSync({
+      mimetype: strToU8("application/epub+zip"),
+      "META-INF/container.xml": strToU8("<container/>"),
+      "OEBPS/cover.png": new Uint8Array([1]),
+    });
+    idbData.set("epub", { bytes: epub, ts: Date.now() });
+    const response = await fetchVirtual("/readium-zip/epub/manifest.json");
+    expect(response.status).toBe(415);
+    expect(await response.text()).toContain("EPUB");
   });
 
   it("synthesizes a DiViNa manifest for an image-only CBZ, natural-sorted", async () => {
@@ -89,7 +111,7 @@ describe("service worker fetch handling", () => {
       "page#1.png": new Uint8Array([1]),
       "page#2.png": new Uint8Array([2]),
     });
-    idbData.set("hash-cbz", { bytes: cbz, ts: Date.now() });
+    idbData.set("hash-cbz", { bytes: cbz, title: "t", ts: Date.now() });
     const manifest = await (await fetchVirtual("/readium-zip/hash-cbz/manifest.json")).json();
     expect(manifest.readingOrder.map((l: { href: string }) => l.href)).toEqual([
       "page%231.png",
@@ -104,11 +126,13 @@ describe("service worker fetch handling", () => {
     expect(response.status).toBe(599); // our "not-handled" sentinel
   });
 
-  it("drops the unpacked copy on revoke-zip, then 404s from evicted IndexedDB", async () => {
-    // First fetch unpacks and caches the zip in the worker.
+  it("drops the cache and bytes on revoke-zip, then 404s", async () => {
+    // First fetch unpacks and caches the zip.
     expect((await fetchVirtual(`/readium-zip/${ZIP_ID}/manifest.json`)).status).toBe(200);
+    expect(cachesStore.has(`readium-zip/${ZIP_ID}`)).toBe(true);
     listeners.get("message")!({ data: { type: "revoke-zip", id: ZIP_ID } });
     await new Promise((resolve) => setTimeout(resolve, 20)); // let the IDB delete settle
+    expect(cachesStore.has(`readium-zip/${ZIP_ID}`)).toBe(false);
     expect((await fetchVirtual(`/readium-zip/${ZIP_ID}/manifest.json`)).status).toBe(404);
   });
 });
