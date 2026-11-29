@@ -52,6 +52,18 @@ pod update && pod install --repo-update
 
 If that doesn't help, delete `Podfile.lock` and retry.
 
+## iOS: build hangs at package resolution (git fsmonitor)
+
+`flutter build ios` or `flutter run` prints nothing after "Running Xcode build…", and `xcodebuild` sits at 0% CPU, often with `<defunct>` git children. `sample <xcodebuild pid>` shows `waitForRemoteSourcePackagesToFinishLoading` and `GitRepository.hasUncommittedChanges()` → `AsyncProcess.waitUntilExit()`.
+
+Cause: `core.fsmonitor=true` for this repo. SwiftPM runs `git status` with Xcode's bundled git, which starts a detached `git fsmonitor--daemon`. The daemon keeps pipes inherited from SwiftPM open, so SwiftPM waits for end-of-file forever. `bin/doctor` fails when the setting is on.
+
+Fix: unset it where `git config --show-origin core.fsmonitor` says it is set. The repo is small enough that fsmonitor gives no measurable speed-up. To unblock a running build, stop the `git fsmonitor--daemon` whose path is under `Xcode.app`. To keep fsmonitor for other work, override it per build:
+
+```bash
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false fvm flutter build ios --no-codesign
+```
+
 ## iOS: `MissingPluginException` on stream subscription
 
 Event channels register lazily inside the native view initialiser. Subscribe to streams inside `onReady` or after the reader widget has mounted, not in `initState` before the view exists.
