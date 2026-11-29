@@ -2,24 +2,30 @@ import { zipSync, strToU8 } from "fflate";
 
 // Installs the `self`, IndexedDB and Cache Storage stubs; must load before "./sw".
 import { listeners, idbData, cachesStore, cachePuts } from "./swScopeStub";
+import { zipCacheName } from "../utils/zipVirtual";
 import "../sw";
 
 const ZIP_ID = "id-1";
+const track = new Uint8Array(100).map((_, i) => 65 + (i % 26));
 const zipBytes = zipSync({
   "manifest.json": strToU8('{"metadata":{"title":"Zipped"}}'),
   "images/cover.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+  "track.mp3": track,
 });
 
 async function fetchVirtual(
   path: string,
-  init?: { method?: string; fetchDest?: string }
+  init?: { method?: string; fetchDest?: string; range?: string }
 ): Promise<Response> {
   const url = `https://app.example${path}`;
+  const headers: Record<string, string> = {};
+  if (init?.fetchDest) headers["sec-fetch-dest"] = init.fetchDest;
+  if (init?.range) headers["Range"] = init.range;
   // Sec-Fetch-* names are forbidden request headers, so the Request constructor
   // would drop them; the worker only reads url/method/headers, so a shim works.
   const request = init?.fetchDest
-    ? ({ url, method: init.method ?? "GET", headers: new Headers({ "sec-fetch-dest": init.fetchDest }) } as unknown as Request)
-    : new Request(url, { method: init?.method });
+    ? ({ url, method: init.method ?? "GET", headers: new Headers(headers) } as unknown as Request)
+    : new Request(url, { method: init?.method, headers });
   const respondWith: Promise<Response>[] = [];
   listeners.get("fetch")!({
     request,
@@ -140,7 +146,7 @@ describe("service worker fetch handling", () => {
     ]);
     expect(manifest.status).toBe(200);
     expect(image.status).toBe(200);
-    expect(cachePuts).toHaveLength(2);
+    expect(cachePuts).toHaveLength(3);
   });
 
   it("refuses to serve an archive entry as a top-level document", async () => {
@@ -148,6 +154,40 @@ describe("service worker fetch handling", () => {
     expect(response.status).toBe(403);
     // The navigator's iframes still work.
     expect((await fetchVirtual(`/readium-zip/${ZIP_ID}/images/cover.png`, { fetchDest: "iframe" })).status).toBe(200);
+  });
+
+  it("slices a Range request out of the cached entry", async () => {
+    const response = await fetchVirtual(`/readium-zip/${ZIP_ID}/track.mp3`, { range: "bytes=0-3" });
+    expect(response.status).toBe(206);
+    expect(response.headers.get("Content-Range")).toBe("bytes 0-3/100");
+    expect(response.headers.get("Accept-Ranges")).toBe("bytes");
+    expect(Array.from(new Uint8Array(await response.arrayBuffer()))).toEqual([65, 66, 67, 68]);
+  });
+
+  it("answers suffix and open-ended ranges", async () => {
+    const suffix = await fetchVirtual(`/readium-zip/${ZIP_ID}/track.mp3`, { range: "bytes=-10" });
+    expect(suffix.status).toBe(206);
+    expect(suffix.headers.get("Content-Range")).toBe("bytes 90-99/100");
+    const openEnded = await fetchVirtual(`/readium-zip/${ZIP_ID}/track.mp3`, { range: "bytes=90-" });
+    expect(openEnded.headers.get("Content-Range")).toBe("bytes 90-99/100");
+  });
+
+  it("416s an unsatisfiable range", async () => {
+    const response = await fetchVirtual(`/readium-zip/${ZIP_ID}/track.mp3`, { range: "bytes=500-" });
+    expect(response.status).toBe(416);
+    expect(response.headers.get("Content-Range")).toBe("bytes */100");
+  });
+
+  it("serves the whole entry for a range set it cannot slice", async () => {
+    const response = await fetchVirtual(`/readium-zip/${ZIP_ID}/track.mp3`, { range: "bytes=0-3,10-13" });
+    expect(response.status).toBe(200);
+    expect((await response.arrayBuffer()).byteLength).toBe(100);
+  });
+
+  it("keeps the app's deployment path when caching and serving entries", async () => {
+    const response = await fetchVirtual(`/reader/readium-zip/${ZIP_ID}/images/cover.png`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toBe("image/png");
   });
 
   it("leaves unrelated requests to the network", async () => {
@@ -163,5 +203,26 @@ describe("service worker fetch handling", () => {
     await new Promise((resolve) => setTimeout(resolve, 20)); // let the IDB delete settle
     expect(cachesStore.has(`readium-zip/${ZIP_ID}`)).toBe(false);
     expect((await fetchVirtual(`/readium-zip/${ZIP_ID}/manifest.json`)).status).toBe(404);
+  });
+
+  it("caps unpacked caches at three, oldest first, when populating a fourth", async () => {
+    const now = Date.now();
+    for (const [id, ageMs] of [["a", 4000], ["b", 3000], ["c", 2000]] as [string, number][]) {
+      idbData.set(id, { bytes: zipBytes, ts: now - ageMs });
+      await caches.open(zipCacheName(id));
+    }
+    idbData.set("d", { bytes: zipBytes, ts: now });
+    expect((await fetchVirtual("/readium-zip/d/manifest.json")).status).toBe(200);
+    expect(cachesStore.has(zipCacheName("a"))).toBe(false);
+    expect(cachesStore.has(zipCacheName("b"))).toBe(true);
+    expect(cachesStore.has(zipCacheName("c"))).toBe(true);
+    expect(cachesStore.has(zipCacheName("d"))).toBe(true);
+  });
+
+  it("drops a cache whose IndexedDB bytes are gone", async () => {
+    await caches.open(zipCacheName("orphan"));
+    idbData.set(ZIP_ID, { bytes: zipBytes, ts: Date.now() });
+    expect((await fetchVirtual(`/readium-zip/${ZIP_ID}/manifest.json`)).status).toBe(200);
+    expect(cachesStore.has(zipCacheName("orphan"))).toBe(false);
   });
 });

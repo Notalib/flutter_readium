@@ -7,6 +7,7 @@ import {
   findEntryName,
   encodeEntryName,
   contentTypeFor,
+  parseRange,
 } from "../utils/zipVirtual";
 
 describe("unzipEntries", () => {
@@ -144,5 +145,22 @@ describe("stripCommonRoot", () => {
   });
 });
 
-// Range/206 handling is delegated to the browser's Cache API; it is verified
-// in the browser E2E run (bin/integration_test_web), not in unit tests.
+describe("parseRange", () => {
+  it.each([
+    ["bytes=0-99", [0, 99]],
+    ["bytes=500-", [500, 999]],
+    ["bytes=-200", [800, 999]],
+    ["bytes=900-2000", [900, 999]],
+  ] as [string, [number, number]][])("parses %s against 1000 bytes as %s", (range, expected) => {
+    expect(parseRange(range, 1000)).toEqual(expected);
+  });
+
+  it.each(["bytes=1000-", "bytes=200-100", "bytes=-0"])("416s %s", (range) => {
+    expect(parseRange(range, 1000)).toBe("unsatisfiable");
+  });
+
+  // Unparsable ranges are ignored per RFC 7233 §3.1, not answered with 416.
+  it.each(["bytes=0-99,200-299", "items=0-10", "bytes="])("ignores %s so the whole entry is served", (range) => {
+    expect(parseRange(range, 1000)).toBeNull();
+  });
+});
