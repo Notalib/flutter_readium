@@ -83,6 +83,8 @@ function fakeTransaction() {
   addEventListener: (type: string, listener: (evt: any) => void) => listeners.set(type, listener),
 };
 
+(globalThis as any).location = { origin: "https://app.example" };
+
 // The stub hands back whole entries like Chrome's Cache API does; the worker's
 // own Range/206 slicing is what sw.test.ts asserts on top of it.
 
