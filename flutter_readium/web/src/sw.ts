@@ -167,10 +167,11 @@ async function sweepZipCaches(protectId: string): Promise<void> {
     else await caches.delete(cacheName);
   }
   alive.sort((a, b) => b.ts - a.ts);
-  for (const stale of alive.slice(ZIP_CACHE_MAX)) {
-    // Never evict an archive being read right now: that would make readers thrash.
+  let remaining = alive.length;
+  for (const stale of [...alive].reverse()) {
+    if (remaining <= ZIP_CACHE_MAX) break;
     if (stale.id === protectId || populating.has(stale.id)) continue;
-    await caches.delete(zipCacheName(stale.id));
+    if (await caches.delete(zipCacheName(stale.id))) remaining--;
   }
 }
 
