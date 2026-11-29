@@ -168,6 +168,30 @@ export function contentTypeFor(entryName: string): string {
   return CONTENT_TYPES[ext] ?? "application/octet-stream";
 }
 
+/** Parses a `bytes=start-end` range into inclusive bounds. `"unsatisfiable"` means
+ * answer 416; `null` means ignore the header and serve the whole entry (several
+ * ranges or an unknown unit, RFC 7233 §3.1). */
+export function parseRange(range: string, size: number): [number, number] | "unsatisfiable" | null {
+  const match = range.match(/^bytes=(\d*)-(\d*)$/);
+  if (!match) return null;
+  const [, rawStart, rawEnd] = match;
+  if (rawStart === "" && rawEnd === "") return "unsatisfiable";
+  let start: number;
+  let end: number;
+  if (rawStart === "") {
+    // Suffix range: last N bytes.
+    const n = Number(rawEnd);
+    if (!Number.isFinite(n) || n <= 0) return "unsatisfiable";
+    start = Math.max(size - n, 0);
+    end = size - 1;
+  } else {
+    start = Number(rawStart);
+    end = rawEnd === "" ? size - 1 : Number(rawEnd);
+  }
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= size) return "unsatisfiable";
+  return [start, Math.min(end, size - 1)];
+}
+
 // --- IndexedDB store shared by the page and the service worker ---
 
 const DB_NAME = "flutter-readium-zip";

@@ -24,12 +24,18 @@ class FakeCache {
     return new URL(request.url);
   }
 
-  async match(request: Request | string | URL, options?: { ignoreSearch?: boolean }): Promise<Response | undefined> {
+  async match(
+    request: Request | string | URL,
+    options?: { ignoreSearch?: boolean; ignoreMethod?: boolean }
+  ): Promise<Response | undefined> {
     const url = this.urlOf(request);
     if (options?.ignoreSearch) url.search = "";
-    // Cache matching follows HTTP semantics: a HEAD request matches a stored GET.
-    const method = typeof request === "string" || request instanceof URL ? "GET" : request.method === "HEAD" ? "GET" : request.method;
-    return this.entries.get(`${method} ${url.href}`)?.clone();
+    // Chrome-checked semantics: a stored GET only answers GET, unless the caller
+    // passes ignoreMethod (HEAD would otherwise miss). Range headers are ignored,
+    // so the caller gets the whole entry and slices it itself.
+    const method = typeof request === "string" || request instanceof URL ? "GET" : request.method;
+    if (method !== "GET" && !options?.ignoreMethod) return undefined;
+    return this.entries.get(`GET ${url.href}`)?.clone();
   }
 
   async put(request: Request | string | URL, response: Response): Promise<void> {
@@ -77,9 +83,8 @@ function fakeTransaction() {
   addEventListener: (type: string, listener: (evt: any) => void) => listeners.set(type, listener),
 };
 
-// Range/206 answers are the browser Cache API's job (spec range-match
-// algorithm); the stub serves whole entries, so range behavior is verified
-// in the browser E2E run, not here.
+// The stub hands back whole entries like Chrome's Cache API does; the worker's
+// own Range/206 slicing is what sw.test.ts asserts on top of it.
 
 (globalThis as any).indexedDB = {
   open: () => {
