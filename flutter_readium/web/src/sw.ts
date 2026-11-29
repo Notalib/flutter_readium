@@ -71,7 +71,9 @@ const ZIP_CACHE_MAX = 3;
 scope.addEventListener("fetch", (evt) => {
   const request = evt.request;
   if (request.method !== "GET" && request.method !== "HEAD") return;
-  const match = new URL(request.url).pathname.match(PATH_RE);
+  const url = new URL(request.url);
+  if (url.origin !== location.origin) return;
+  const match = url.pathname.match(PATH_RE);
   if (!match) return;
   // NOTE: archive content is served on the app's origin, so HTML/SVG entries
   // can run scripts there like any served web publication. Only open archives
