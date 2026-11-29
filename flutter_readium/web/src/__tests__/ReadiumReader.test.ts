@@ -735,26 +735,31 @@ describe("comic narration mode", () => {
       finishGo?.(true);
 
       expect(applyDecorations.mock.calls).toEqual([["media_overlay_utterance", "[]"]]);
-      expect(frame.gotoComicFrame).toHaveBeenCalledWith("panel-2", 1000);
+      // The late callback for panel-1 must not move back from the current cue.
+      expect(frame.gotoComicFrame.mock.calls).toEqual([["panel-2", 1000]]);
     });
   });
 
-  it("keeps the text highlight off a comic chapter that the first cue had to load", () => {
+  it("keeps the text highlight off, and zooms to the panel of, a comic chapter that the first cue had to load", () => {
     withDomGlobals(() => {
       const reader = new ReadiumReader();
       const applyDecorations = jest.fn();
       (reader as any)._applyInternalDecorations = applyDecorations;
       (reader as any)._narrationSyncEnabled = true;
       const loaded: any = { location: { href: "https://example.test/text.xhtml" } };
-      const frames = [{ window: loaded }];
-      (reader as any)._nav = {
-        _cframes: frames,
-        go: jest.fn((_l: Locator, _a: boolean, cb: (ok: boolean) => void) => {
-          // nav.go() loads the cue's chapter, a comic page, before calling back.
-          frames.push({ window: { ...comicWindow().wnd, isNotaComicBook: () => true } });
-          cb(true);
-        }),
+      const comic = comicWindow();
+      const comicFrame: any = {
+        ...comic.wnd,
+        location: { href: "https://example.test/comic.xhtml" },
+        isNotaComicBook: () => true,
       };
+      const frames = [{ window: loaded }];
+      const go = jest.fn((_l: Locator, _a: boolean, cb: (ok: boolean) => void) => {
+        // nav.go() loads the cue's chapter, a comic page, before calling back.
+        frames.push({ window: comicFrame });
+        cb(true);
+      });
+      (reader as any)._nav = { _cframes: frames, go };
 
       (reader as any)._syncVisualToMediaOverlayLocator(
         new Locator({
@@ -768,6 +773,8 @@ describe("comic narration mode", () => {
 
       expect((reader as any)._isComicBook).toBe(true);
       expect(applyDecorations.mock.calls).toEqual([["media_overlay_utterance", "[]"]]);
+      expect(go).toHaveBeenCalledTimes(1);
+      expect(comic.calls).toEqual(["onNarrationCue", "gotoComicFrame:panel-1"]);
     });
   });
 

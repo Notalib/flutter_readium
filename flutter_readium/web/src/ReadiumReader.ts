@@ -1475,8 +1475,16 @@ class _ReadiumReader {
     // --- Normal (non-comic) path ---
     const applyUtteranceDecoration = () => {
       // nav.go() may have just loaded the first comic chapter, or a later cue found one.
-      if (!this._decorations.utteranceStyle || !this._nav) return;
-      if (this._detectComicBook(this._nav, sourceLabel)) return;
+      if (!this._nav) return;
+      if (this._detectComicBook(this._nav, sourceLabel)) {
+        // If this is still the current cue, rerun it through the comic path to move to its panel.
+        if (key === this._lastMediaOverlayLocatorKey) {
+          this._lastMediaOverlayLocatorKey = null;
+          this._syncVisualToMediaOverlayLocator(textLocator, sourceLabel, durationMs);
+        }
+        return;
+      }
+      if (!this._decorations.utteranceStyle) return;
       try {
         const decoration = [
           {
