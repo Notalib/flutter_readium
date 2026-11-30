@@ -60,7 +60,7 @@ if [ "$(uname)" = Darwin ]; then
     echo "    See docs/troubleshooting.md#ios-build-hangs-at-package-resolution-git-fsmonitor"
     status=1
   else
-    echo "  ✓ core.fsmonitor is off"
+    echo "  ✓ core.fsmonitor daemon is off"
   fi
 fi
 
