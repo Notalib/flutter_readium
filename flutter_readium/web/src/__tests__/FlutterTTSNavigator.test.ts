@@ -424,3 +424,76 @@ describe("utterance language", () => {
     expect(realUtterances()[0].lang).toBe("nb");
   });
 });
+
+describe("utterance that ends without starting", () => {
+  // A stuck Chrome engine ends every utterance at once: onend, no onstart, no onerror.
+  it("re-speaks instead of advancing to the next element", () => {
+    const nav = makeNavigator();
+    const speakNext = jest.spyOn(nav as any, "_speakNext").mockResolvedValue(undefined);
+    speakElement(nav, makeElement("Hello"));
+    const original = realUtterances()[0];
+
+    original.onend!();
+    expect(speakNext).not.toHaveBeenCalled();
+    expect(synth.cancelCalls).toBe(1);
+
+    jest.advanceTimersByTime(STALL_RECOVERY_DELAY_MS);
+    expect(realUtterances()).toEqual([original, original]);
+    expect(states).not.toContain("failure");
+  });
+
+  it("ignores the original attempt ending while the re-speak is pending", () => {
+    const nav = makeNavigator();
+    speakElement(nav, makeElement("Hello"));
+    const original = realUtterances()[0];
+
+    jest.advanceTimersByTime(STALL_WATCHDOG_MS);
+    // The recovery cancel() ends the stalled attempt.
+    original.onend!();
+    jest.advanceTimersByTime(STALL_RECOVERY_DELAY_MS);
+
+    expect(realUtterances()).toHaveLength(2);
+    expect(states).not.toContain("failure");
+  });
+
+  it("reports failure once when the re-spoken utterance also ends without starting", () => {
+    const nav = makeNavigator();
+    const speakNext = jest.spyOn(nav as any, "_speakNext").mockResolvedValue(undefined);
+    speakElement(nav, makeElement("Hello"));
+    const original = realUtterances()[0];
+
+    original.onend!();
+    jest.advanceTimersByTime(STALL_RECOVERY_DELAY_MS);
+    original.onend!();
+
+    expect(speakNext).not.toHaveBeenCalled();
+    expect(states.filter((s) => s === "failure")).toHaveLength(1);
+    expect(synth.speaking).toBe(false);
+
+    jest.advanceTimersByTime(STALL_WATCHDOG_MS * 3);
+    expect(states.filter((s) => s === "failure")).toHaveLength(1);
+  });
+
+  it("advances normally once the utterance has started", () => {
+    const nav = makeNavigator();
+    const speakNext = jest.spyOn(nav as any, "_speakNext").mockResolvedValue(undefined);
+    speakElement(nav, makeElement("Hello"));
+    const original = realUtterances()[0];
+
+    original.onstart!();
+    original.onend!();
+
+    expect(speakNext).toHaveBeenCalledTimes(1);
+    expect(synth.cancelCalls).toBe(0);
+  });
+
+  it("skips empty elements without treating them as a stuck engine", () => {
+    const nav = makeNavigator();
+    const speakNext = jest.spyOn(nav as any, "_speakNext").mockResolvedValue(undefined);
+    speakElement(nav, makeElement("   "));
+
+    expect(speakNext).toHaveBeenCalledTimes(1);
+    expect(realUtterances()).toHaveLength(0);
+    expect(synth.cancelCalls).toBe(0);
+  });
+});
