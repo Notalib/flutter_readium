@@ -128,7 +128,6 @@ export class FlutterEpubNavigator {
           scrollVisibleIframes(direction);
         }
       },
-      menu: (_show) => {},
       goProgression: (_shiftKey) => {
         nav.goForward(true, () => {});
       },
@@ -236,13 +235,20 @@ export class FlutterEpubNavigator {
       log.info("EpubNavigator loaded");
     } catch (error) {
       log.error("Failed to load EpubNavigator:", error);
+      p.destroy();
       throw error;
     }
 
+    // Observe before setNav: a superseded open destroys the navigator inside setNav.
+    p.observe(window);
+    // Peripherals listens on the top window, which outlives the navigator.
+    const destroyNav = nav.destroy.bind(nav);
+    nav.destroy = async () => {
+      p.destroy();
+      await destroyNav();
+    };
     setNav(nav);
     setPositions?.(positions);
-
-    p.observe(window);
 
     return new FlutterEpubNavigator(positions);
   }

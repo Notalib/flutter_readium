@@ -81,7 +81,6 @@ export class FlutterWebPubNavigator {
           scrollVisibleIframes(direction);
         }
       },
-      menu: (_show) => {},
       goProgression: (_shiftKey) => {
         nav.goForward(true, () => {});
       },
@@ -142,11 +141,18 @@ export class FlutterWebPubNavigator {
       log.info("WebPubNavigator loaded");
     } catch (error) {
       log.error("Failed to load WebPubNavigator:", error);
+      p.destroy();
       throw error;
     }
 
-    setNav(nav);
-
+    // Observe before setNav: a superseded open destroys the navigator inside setNav.
     p.observe(window);
+    // Peripherals listens on the top window, which outlives the navigator.
+    const destroyNav = nav.destroy.bind(nav);
+    nav.destroy = async () => {
+      p.destroy();
+      await destroyNav();
+    };
+    setNav(nav);
   }
 }
