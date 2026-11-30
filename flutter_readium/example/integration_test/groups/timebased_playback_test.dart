@@ -674,6 +674,21 @@ void main() {
           addTearDown(sub.cancel);
 
           await harness.readium.audioEnable(prefs: AudioPreferences(speed: 1.0));
+          // Play, then pause, as a reader does before skipping a chapter.
+          await harness.readium.play(null);
+          await waitUntil(
+            () => states.any(
+              (s) => s.state == TimebasedState.playing && (s.currentOffset ?? Duration.zero) > Duration.zero,
+            ),
+            timeout: const Duration(seconds: 10),
+            reason: 'Never reached playing state',
+          );
+          await harness.readium.pause();
+          await waitUntil(
+            () => states.last.state == TimebasedState.paused,
+            timeout: const Duration(seconds: 10),
+            reason: 'pause() did not produce a paused state',
+          );
 
           final secondLink = pub.readingOrder[1];
           final navigated = await harness.readium.goToLocator(
@@ -686,17 +701,29 @@ void main() {
           expect(navigated, isTrue);
 
           await waitUntil(
-            () => states.any((state) => state.currentLocator?.href == secondLink.href),
+            () => states.any(
+              (state) =>
+                  state.state == TimebasedState.paused &&
+                  state.currentLocator?.href == secondLink.href &&
+                  state.currentLocator?.locations?.progression != null,
+            ),
             timeout: const Duration(seconds: 10),
-            reason: 'No timebased state reported the second track',
+            reason: 'Never reported the second track paused with a progression',
           );
-          // Let any late emission land, so the check reads the final state.
-          await Future<void>.delayed(const Duration(milliseconds: 500));
 
-          final locations = states.last.currentLocator?.locations;
-          expect(states.last.currentLocator?.href, secondLink.href);
-          expect(locations?.progression, isNotNull, reason: 'locator after goToLocator lacks progression');
-          expect(locations?.totalProgression, isNotNull, reason: 'locator after goToLocator lacks totalProgression');
+          // The player's own locator arrives once the track loads; every state before that is
+          // what an app reads for a bookmark made right after the skip.
+          final incomplete = states
+              .map((state) => state.currentLocator)
+              .where(
+                (locator) =>
+                    locator?.href == secondLink.href &&
+                    (locator?.locations?.progression == null ||
+                        locator?.locations?.totalProgression == null ||
+                        locator?.locations?.tocHref == null),
+              )
+              .toList();
+          expect(incomplete, isEmpty, reason: 'States after goToLocator lacked progression or tocHref');
         });
 
         testWidgets('pause and backward seek do not trigger false stall recovery', (_) async {
