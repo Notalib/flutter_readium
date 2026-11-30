@@ -74,6 +74,7 @@ import org.readium.r2.shared.util.asset.AssetRetriever
 import org.readium.r2.shared.util.asset.ResourceAsset
 import org.readium.r2.shared.util.data.Container
 import org.readium.r2.shared.util.getOrElse
+import org.readium.r2.shared.util.toUrl
 import org.readium.r2.shared.util.http.DefaultHttpClient
 import org.readium.r2.shared.util.http.HttpRequest
 import org.readium.r2.shared.util.http.HttpTry
@@ -833,12 +834,13 @@ object ReadiumReader :
      * Helper function for resolving a URL and make sure a file path is turned into a URL.
      */
     private fun resolvePubUrl(urlStr: String): Try<AbsoluteUrl, PublicationError> {
-        var pubUrlStr = urlStr
+        val pubUrlStr = urlStr
         // Already an absolute URL with a scheme Readium can resolve itself (http(s), file,
         // or an Android SAF content:// from a file picker — AssetRetriever resolves those via
         // its contentResolver). Anything else is assumed to be a plain local file path.
         if (!hasAbsoluteUrlScheme(pubUrlStr)) {
-            pubUrlStr = "file://$pubUrlStr"
+            // Go through File so spaces and other special characters get percent-encoded.
+            return Try.success(java.io.File(pubUrlStr).toUrl(isDirectory = false))
         }
         // Create AbsoluteUrl, return PublicationError.InvalidPublicationUrl if null
         val pubUrl =
