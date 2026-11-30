@@ -1530,8 +1530,9 @@ object ReadiumReader :
     }
 
     /**
-     * Go to a specific locator. Returns false when the reader could not navigate, for example
-     * when synchronized narration has no audio for the target text anchor.
+     * Go to a specific locator. Returns false when there is no open publication or visual
+     * navigator, or synchronized narration has no audio for the target text anchor. Other
+     * failed jumps can still return true (#370).
      */
     suspend fun goToLocator(locator: Locator): Boolean {
         val publication =
