@@ -921,13 +921,8 @@ export class FlutterAudioNavigator {
       recovery = recoveryController ?? new AudioStreamRecoveryController(
         {
           emitError: (message, code, data) => bridge.emitError(message, code, data),
-          setPinnedState: (state) => {
-            if (isDisposed()) return;
-            if (!nav) return;
-            // Media Overlay states must carry the mapped text locator, like every other emission.
-            if (locatorMapper) emit(state, undefined, false);
-            else window.updateTimebasedPlayerState?.(buildStatePayload(state, nav));
-          },
+          // Pinned states carry the same enriched locator as every other emission.
+          setPinnedState: (state) => emit(state, undefined, false),
           stopPlayback: () => {
             if (isDisposed()) return;
             playbackRequested = false;

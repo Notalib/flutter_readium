@@ -94,7 +94,7 @@ function locatorFor(href: string): Locator {
 function fakePublication(trackCount: number): ReadiumPublication {
   const links = Array.from({ length: trackCount }, (_, i) => {
     const href = track(i + 1);
-    return { href, type: "audio/mpeg", duration: 60, toURL: () => href };
+    return { href, type: "audio/mpeg", duration: 60, title: `Track ${i + 1}`, toURL: () => href };
   });
   return {
     readingOrder: { items: links },
@@ -331,6 +331,19 @@ describe("closing the publication", () => {
     closed.listeners.play(closed.currentLocator);
 
     expect(states).not.toHaveBeenCalled();
+  });
+
+  it("pins the loading state with the same enriched locator as other emissions", async () => {
+    usePolicy(new AudioRecoveryPolicy(3, 0.05, 20, 0.1));
+    await open(2);
+    probeResults.set(track(1), AudioStreamErrorAction.retry());
+    states.mockReset();
+
+    lastNav().listeners.error({ code: 2 }, lastNav().currentLocator);
+    await settle();
+
+    const loading = states.mock.calls.map((c) => JSON.parse(c[0])).find((p) => p.state === "loading");
+    expect(loading?.currentLocator.title).toBe("Track 1");
   });
 
   it("stops an in-flight recovery: no retry, rebuild or terminal error after close", async () => {
