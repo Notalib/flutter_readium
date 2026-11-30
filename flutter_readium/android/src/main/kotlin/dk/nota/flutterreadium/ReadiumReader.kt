@@ -74,13 +74,13 @@ import org.readium.r2.shared.util.asset.AssetRetriever
 import org.readium.r2.shared.util.asset.ResourceAsset
 import org.readium.r2.shared.util.data.Container
 import org.readium.r2.shared.util.getOrElse
-import org.readium.r2.shared.util.toUrl
 import org.readium.r2.shared.util.http.DefaultHttpClient
 import org.readium.r2.shared.util.http.HttpRequest
 import org.readium.r2.shared.util.http.HttpTry
 import org.readium.r2.shared.util.mediatype.MediaType
 import org.readium.r2.shared.util.resource.Resource
 import org.readium.r2.shared.util.resource.TransformingContainer
+import org.readium.r2.shared.util.toUrl
 import org.readium.r2.streamer.PublicationOpener
 import org.readium.r2.streamer.PublicationOpener.OpenError
 import org.readium.r2.streamer.parser.DefaultPublicationParser
@@ -1556,8 +1556,14 @@ object ReadiumReader :
             // navigator.goToLocator blocks until the seek lands (see AudiobookNavigator),
             // so reflect the confirmed position in state before returning. This is what a
             // subsequent play(null) reads to resume from, closing the seek→play race.
-            currentReadiumTimebasedState.value =
-                currentReadiumTimebasedState.value.copyWith(currentLocator = narrationLocator)
+            if (navigator is AudiobookNavigator && navigator !is SyncAudiobookNavigator) {
+                // A ToC-built locator has no progression or tocHref, and a paused player
+                // emits no replacement, so give it the same enrichment as playback locators.
+                navigator.onCurrentLocatorChanges(narrationLocator)
+            } else {
+                currentReadiumTimebasedState.value =
+                    currentReadiumTimebasedState.value.copyWith(currentLocator = narrationLocator)
+            }
 
             return
         }

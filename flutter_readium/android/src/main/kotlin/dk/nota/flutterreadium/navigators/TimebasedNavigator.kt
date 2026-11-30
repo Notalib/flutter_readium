@@ -3,6 +3,7 @@ package dk.nota.flutterreadium.navigators
 import dk.nota.flutterreadium.PluginLog
 import dk.nota.flutterreadium.PublicationError
 import dk.nota.flutterreadium.findReadingOrderLink
+import dk.nota.flutterreadium.withTimebasedProgressions
 import org.readium.navigator.media.common.MediaNavigator
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Link
@@ -134,6 +135,8 @@ abstract class TimebasedNavigator<P : MediaNavigator.Playback>(
                         )
                 }
         }
+
+        emittingLocator = publication.withTimebasedProgressions(emittingLocator)
 
         timebaseListener.onTimebasedCurrentLocatorChanges(emittingLocator, readingOrderLink)
     }
