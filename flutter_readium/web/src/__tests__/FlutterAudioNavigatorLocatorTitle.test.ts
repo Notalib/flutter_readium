@@ -140,3 +140,27 @@ describe("plain audiobook locator title", () => {
     expect(locator.locations.tocHref).toBeUndefined();
   });
 });
+
+describe("plain audiobook locator time", () => {
+  // A locator built from a ToC link has no time; upstream go() seeks to 0 but keeps it as is.
+  it("adds the playback time and progression when go() gets a locator without them", async () => {
+    const nav = await open(publication(TIMED_TOC));
+
+    nav.go(new Locator({ href: "track2.mp3", type: "audio/mpeg", locations: new LocatorLocations({ position: 2 }) }));
+
+    const locations = lastEmittedLocator().locations;
+    expect(locations.fragments).toEqual(["t=0"]);
+    expect(locations.progression).toBe(0);
+    expect(locations.position).toBe(2);
+  });
+
+  it("derives a missing progression from the locator's own time", async () => {
+    const nav = await open(publication(TIMED_TOC));
+
+    nav.go(new Locator({ href: "track1.mp3", type: "audio/mpeg", locations: new LocatorLocations({ fragments: ["t=150"] }) }));
+
+    const locations = lastEmittedLocator().locations;
+    expect(locations.fragments).toEqual(["t=150"]);
+    expect(locations.progression).toBe(0.25);
+  });
+});

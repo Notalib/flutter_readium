@@ -165,6 +165,35 @@ function withTotalProgression(
 }
 
 /**
+ * Fills a missing `t=` fragment and `progression` from playback, as iOS and Android always
+ * emit both. Upstream `go()` keeps the caller's locations, and a locator built from a ToC
+ * link has neither; while paused, no position poll replaces it.
+ */
+function withPlaybackTime(locator: Locator, nav: AudioNavigator): Locator {
+  const ownTime = getTime(locator.locations);
+  if (ownTime !== undefined && locator.locations?.progression !== undefined) return locator;
+  const time = ownTime ?? nav.currentTime;
+  const duration =
+    nav.duration > 0
+      ? nav.duration
+      : findLinkByHref(nav.publication.readingOrder.items, locator.href)?.duration;
+  const progression =
+    locator.locations?.progression ??
+    (duration ? Math.min(1, Math.max(0, time / duration)) : undefined);
+  return new Locator({
+    ...locator,
+    locations: new LocatorLocations({
+      ...locator.locations,
+      fragments:
+        ownTime === undefined
+          ? [...(locator.locations?.fragments ?? []), `t=${time}`]
+          : locator.locations?.fragments,
+      progression,
+    }),
+  });
+}
+
+/**
  * Returns a copy of `locator` with `tocHref` injected into
  * `locations.otherLocations`. Used by plain audiobook sessions to propagate the
  * current ToC chapter href so Dart-side `Locator.locations.tocHref` is populated.
@@ -488,7 +517,8 @@ function _emitState(
       onTextLocatorChanged?.(textLocator, undefined);
     }
   } else {
-    const withProgression = withTotalProgression(locator, computeTotalProgression(locator));
+    const timed = withPlaybackTime(locator, nav);
+    const withProgression = withTotalProgression(timed, computeTotalProgression(timed));
     const enriched = withChapter?.(withProgression) ?? withProgression;
     const totalProgressDuration = makeTotalProgressDurationMs(
       enriched,
