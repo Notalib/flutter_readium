@@ -129,9 +129,26 @@ describe("plain audiobook locator title", () => {
     expect(lastEmittedLocator().title).toBe("Chapter 3");
   });
 
-  // Like iOS and Android, a ToC entry without a `t=` start does not match a time.
-  it("falls back to the reading-order title when no timed ToC entry covers the position", async () => {
+  it("matches ToC entries by path, so `./track1.mp3` finds track1.mp3", async () => {
+    const nav = await open(publication([{ href: "./track1.mp3#t=300", title: "Chapter 2" }]));
+
+    nav.go(untitledLocator("track1.mp3", 310));
+
+    expect(lastEmittedLocator().title).toBe("Chapter 2");
+  });
+
+  it("uses a per-file ToC entry without a `t=` start", async () => {
     const nav = await open(publication([{ href: "track2.mp3", title: "Chapter 2" }], [undefined, "Track two"]));
+
+    nav.go(untitledLocator("track2.mp3", 5));
+
+    const locator = lastEmittedLocator();
+    expect(locator.title).toBe("Chapter 2");
+    expect(locator.locations.tocHref).toBe("track2.mp3");
+  });
+
+  it("falls back to the reading-order title when the ToC has no entry for the file", async () => {
+    const nav = await open(publication([{ href: "track1.mp3", title: "Chapter 1" }], [undefined, "Track two"]));
 
     nav.go(untitledLocator("track2.mp3", 5));
 

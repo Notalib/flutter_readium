@@ -61,7 +61,15 @@ export function flattenToc(items: Link[]): Link[] {
  */
 export function enrichWithTocHref(locator: Locator, flatTocItems: Link[]): Locator {
   if (flatTocItems.length === 0) return locator;
-  const tocHref = findCurrentTocHref(locator.href, flatTocItems);
+  return withTocHref(locator, findCurrentTocHref(locator.href, flatTocItems));
+}
+
+/**
+ * Returns a copy of `locator` with `tocHref` in `locations.otherLocations`, which the
+ * Dart-side `Locator.locations.tocHref` getter reads. No-op when `tocHref` is undefined
+ * or already set.
+ */
+export function withTocHref(locator: Locator, tocHref: string | undefined): Locator {
   if (!tocHref) return locator;
   const existing = locator.locations?.otherLocations ?? new Map<string, any>();
   if (existing.get("tocHref") === tocHref) return locator;
@@ -84,27 +92,36 @@ export function enrichWithTocHref(locator: Locator, flatTocItems: Link[]): Locat
 
 /**
  * Returns the ToC entry playing at `time` in the audio resource `href`: the last entry
- * for that resource whose `t=` start is at or before `time`. Matches iOS and Android:
- * entries without a `t=` fragment are skipped, and ToC order is taken as time order.
+ * for that resource whose `t=` start is at or before `time`, like iOS. ToC order is taken
+ * as time order. When no timed entry matches (for example one ToC entry per file, without
+ * `t=`), the first entry for the resource is used.
  */
 export function findAudioTocLink(
   href: string,
   time: number | undefined,
   flatTocItems: Link[]
 ): Link | undefined {
-  if (time === undefined) return undefined;
-  const targetPath = stripFragment(href);
+  const targetPath = hrefPath(href);
+  const sameResource = flatTocItems.filter((link) => hrefPath(link.href) === targetPath);
   let match: Link | undefined;
-  for (const link of flatTocItems) {
-    if (stripFragment(link.href) !== targetPath) continue;
+  for (const link of time === undefined ? [] : sameResource) {
     const i = link.href.indexOf("#");
     if (i === -1) continue;
     const tocTime = getTime(new LocatorLocations({ fragments: [link.href.substring(i + 1)] }));
     if (tocTime === undefined) continue;
-    if (tocTime > time) break;
+    if (tocTime > time!) break;
     match = link;
   }
-  return match;
+  return match ?? sameResource[0];
+}
+
+/** Resolved path of `href`, so `./a.mp3`, `a.mp3#t=5` and percent-encoding variants compare equal. */
+function hrefPath(href: string): string {
+  try {
+    return new URL(href, "http://localhost").pathname;
+  } catch {
+    return stripFragment(href);
+  }
 }
 
 function findCurrentTocHref(
