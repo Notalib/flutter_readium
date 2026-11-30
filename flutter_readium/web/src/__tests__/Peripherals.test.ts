@@ -51,6 +51,31 @@ describe("Peripherals", () => {
     expect(e.defaultPrevented).toBe(false);
   });
 
+  it("leaves Space to a focused button", () => {
+    const button = document.body.appendChild(document.createElement("button"));
+    expect(press("Space", button).defaultPrevented).toBe(false);
+    expect(goProgression).not.toHaveBeenCalled();
+  });
+
+  it("ignores keys typed into a lower-case XHTML input", () => {
+    const doc = document.implementation.createDocument("http://www.w3.org/1999/xhtml", "html");
+    const field = doc.documentElement.appendChild(doc.createElementNS("http://www.w3.org/1999/xhtml", "input"));
+    expect(field.tagName).toBe("input");
+    p.observe(doc);
+    field.dispatchEvent(new KeyboardEvent("keydown", { code: "ArrowRight", bubbles: true, cancelable: true }));
+    expect(moveTo).not.toHaveBeenCalled();
+  });
+
+  it("stops listening when the attached navigator is destroyed", async () => {
+    const nav = { destroy: jest.fn(async () => {}) };
+    p.destroy();
+    p.attachTo(nav);
+    press("ArrowRight");
+    await nav.destroy();
+    press("ArrowRight");
+    expect(moveTo).toHaveBeenCalledTimes(1);
+  });
+
   it("ignores keys typed into contenteditable", () => {
     const div = document.body.appendChild(document.createElement("div"));
     // jsdom does not implement isContentEditable.

@@ -243,14 +243,7 @@ export class FlutterEpubNavigator {
       throw error;
     }
 
-    // Observe before setNav: a superseded open destroys the navigator inside setNav.
-    p.observe(window);
-    // Peripherals listens on the top window, which outlives the navigator.
-    const destroyNav = nav.destroy.bind(nav);
-    nav.destroy = async () => {
-      p.destroy();
-      await destroyNav();
-    };
+    p.attachTo(nav);
     setNav(nav);
     setPositions?.(positions);
 

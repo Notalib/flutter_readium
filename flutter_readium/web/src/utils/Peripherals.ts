@@ -21,9 +21,10 @@ const directions: Record<string, 'left' | 'right' | 'up' | 'down'> = {
 function isForHostApp(e: KeyboardEvent): boolean {
   if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return true;
   const target = e.composedPath()[0] as HTMLElement | undefined;
+  // Buttons keep Space for activation. tagName is lower case in XHTML book frames.
   return !!target && (
     target.isContentEditable ||
-    ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
+    ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(target.tagName?.toUpperCase())
   );
 }
 
@@ -37,7 +38,21 @@ export default class Peripherals {
   }
 
   destroy() {
-    [...this.targets].forEach((t) => this.unobserve(t));
+    this.targets.forEach((t) => this.unobserve(t));
+  }
+
+  /**
+   * Listens on the top window, which outlives the navigator, until the navigator is
+   * destroyed. Call before handing the navigator to the reader: a superseded open
+   * destroys it straight away.
+   */
+  attachTo(nav: { destroy(): Promise<void> }) {
+    this.observe(window);
+    const destroyNav = nav.destroy.bind(nav);
+    nav.destroy = async () => {
+      this.destroy();
+      await destroyNav();
+    };
   }
 
   unobserve(item: EventTarget) {
