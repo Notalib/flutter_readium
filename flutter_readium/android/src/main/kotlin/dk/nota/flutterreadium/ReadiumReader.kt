@@ -74,13 +74,13 @@ import org.readium.r2.shared.util.asset.AssetRetriever
 import org.readium.r2.shared.util.asset.ResourceAsset
 import org.readium.r2.shared.util.data.Container
 import org.readium.r2.shared.util.getOrElse
-import org.readium.r2.shared.util.toUrl
 import org.readium.r2.shared.util.http.DefaultHttpClient
 import org.readium.r2.shared.util.http.HttpRequest
 import org.readium.r2.shared.util.http.HttpTry
 import org.readium.r2.shared.util.mediatype.MediaType
 import org.readium.r2.shared.util.resource.Resource
 import org.readium.r2.shared.util.resource.TransformingContainer
+import org.readium.r2.shared.util.toUrl
 import org.readium.r2.streamer.PublicationOpener
 import org.readium.r2.streamer.PublicationOpener.OpenError
 import org.readium.r2.streamer.parser.DefaultPublicationParser
@@ -1550,10 +1550,21 @@ object ReadiumReader :
                     text = Locator.Text(),
                 )
             // An unmapped anchor must not replace the locator used by play(null).
-            if (navigator is SyncAudiobookNavigator) {
-                if (!navigator.seekToLocator(narrationLocator)) return false
-            } else {
-                navigator.goToLocator(narrationLocator)
+            when (navigator) {
+                is SyncAudiobookNavigator -> {
+                    if (!navigator.seekToLocator(narrationLocator)) return false
+                }
+
+                is AudiobookNavigator -> {
+                    // Publish upstream's landed locator: the requested one may lack progression
+                    // and tocHref, and a paused player emits no replacement.
+                    navigator.goToLocatorAndAwaitLocator(narrationLocator)?.let(navigator::onCurrentLocatorChanges)
+                    return true
+                }
+
+                else -> {
+                    navigator.goToLocator(narrationLocator)
+                }
             }
             // navigator.goToLocator blocks until the seek lands (see AudiobookNavigator),
             // so reflect the confirmed position in state before returning. This is what a
