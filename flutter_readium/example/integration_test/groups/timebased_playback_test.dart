@@ -139,13 +139,21 @@ void main() {
           reason: 'Reader did not seek to the later cue in the same section',
         );
         states.clear();
-        await harness.readium.goToLocator(
+        final unknownAnchorNavigated = await harness.readium.goToLocator(
           Locator(
             href: '38533-0002-generic.xhtml',
             type: 'application/xhtml+xml',
             locations: const Locations(cssSelector: '#unknown-anchor'),
           ),
         );
+        // Web still reports true for every jump (#370).
+        if (!kIsWeb) {
+          expect(
+            unknownAnchorNavigated,
+            isFalse,
+            reason: 'An anchor without narration audio must report a failed jump',
+          );
+        }
         await harness.readium.play(null);
         await waitWithPump(
           tester,
