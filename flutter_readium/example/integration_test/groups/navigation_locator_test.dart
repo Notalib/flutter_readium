@@ -213,6 +213,18 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    // Web still reports true for every jump (#370).
+    testWidgets('goToLocator returns false without an open publication', skip: kIsWeb, (_) async {
+      final navigated = await harness.readium.goToLocator(
+        Locator(
+          href: 'chapter1.xhtml',
+          type: 'application/xhtml+xml',
+          locations: const Locations(progression: 0.5),
+        ),
+      );
+      expect(navigated, isFalse, reason: 'goToLocator must not report success without a publication');
+    });
+
     testWidgets('EPUB goToLocator round-trips back to a saved position', (tester) async {
       final path = harness.fixturePath(
         FixtureKeys.reflowableEpub,
