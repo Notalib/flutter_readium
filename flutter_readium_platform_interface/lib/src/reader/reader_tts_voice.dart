@@ -89,6 +89,14 @@ class ReaderTTSVoice with Equatable implements JSONable {
   final String? label;
   final TTSVoiceGender gender;
   final TTSVoiceQuality? quality;
+
+  /// Whether TTS uses this voice for its language. The meaning differs per platform:
+  ///
+  /// - Web: `true` for the voice read-aloud uses when the app has chosen none, one per primary language.
+  /// - Android: `true` for a voice the app chose with `ttsSetVoice`.
+  /// - iOS: always `null`.
+  ///
+  /// See `docs/adr/0003-tts-default-voice.md`.
   final bool? active;
 
   @override
