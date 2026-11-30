@@ -172,33 +172,45 @@ void main() {
         );
       }
 
-      // Scroll mode: the top of the long resource reports less than 1, its bottom reports 1.
+      // Scroll mode: the top of a tall resource reports less than 1, its bottom reports 1.
       await harness.readium.setEPUBPreferences(EPUBPreferences(scroll: true));
-      Future<Locator> goToProgression(double progression) async {
+      Future<Locator> goToProgression(String href, double progression) async {
         final before = locators.last;
         await harness.readium.goToLocator(
           Locator(
-            href: longStart!.href,
-            type: longStart.type,
+            href: href,
+            type: longStart!.type,
             locations: Locations(progression: progression),
           ),
         );
+        // A jump to where the reader already is emits nothing, so a timeout is not a failure here.
         await waitWithPump(
           tester,
-          () => locators.last != before && locators.last.href == longStart!.href,
-          timeout: const Duration(seconds: 15),
-          reason: 'Scroll-mode goToLocator($progression) did not settle | last=${describe(locators.last)}',
+          () => locators.last != before && locators.last.href == href,
+          timeout: const Duration(seconds: 5),
+          failOnTimeout: false,
         );
         await waitForListStable(tester, locators);
+        expect(locators.last.href, href, reason: 'Scroll-mode goToLocator($href, $progression) did not settle');
         return locators.last;
       }
 
-      final top = await goToProgression(0);
-      expect(top.locations?.progressionEnd, lessThan(0.98), reason: 'Scroll top: ${describe(top)}');
-      expect(top.locations?.progressionEnd, greaterThan(0), reason: 'Scroll top: ${describe(top)}');
+      // A screen in scroll mode can hold several pages, so a resource that spans pages may still fit.
+      Locator? top;
+      final scrollTrail = <String>[];
+      for (final link in pub.readingOrder) {
+        final candidate = await goToProgression(link.href, 0);
+        scrollTrail.add(describe(candidate));
+        if ((candidate.locations?.progressionEnd ?? 1) < 0.98) {
+          top = candidate;
+          break;
+        }
+      }
+      expect(top, isNotNull, reason: 'No resource taller than the viewport | ${scrollTrail.join(' | ')}');
+      expect(top!.locations?.progressionEnd, greaterThan(0), reason: 'Scroll top: ${describe(top)}');
 
       // At the bottom, progression is the top edge of the viewport, so it stays below 1.
-      final bottom = await goToProgression(1);
+      final bottom = await goToProgression(top.href, 1);
       expect(
         bottom.locations?.progression,
         greaterThan(top.locations?.progression ?? 0),
