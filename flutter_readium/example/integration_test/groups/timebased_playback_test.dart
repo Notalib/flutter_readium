@@ -659,6 +659,46 @@ void main() {
           await harness.readium.pause();
         });
 
+        // Regression: a paused goToLocator published the requested locator as given. One built
+        // from a ToC link has only `t=`, so the state lacked progression until playback resumed.
+        testWidgets('paused goToLocator publishes a locator with progressions', (_) async {
+          final path = harness.fixturePath(
+            FixtureKeys.audiobook,
+            reason: 'Fixture ${FixtureKeys.audiobook} missing from asset bundle',
+          );
+          final pub = await harness.readium.openPublication(path);
+          expect(pub.readingOrder.length, greaterThanOrEqualTo(2));
+
+          final states = <ReadiumTimebasedState>[];
+          final sub = harness.readium.onTimebasedPlayerStateChanged.listen(states.add);
+          addTearDown(sub.cancel);
+
+          await harness.readium.audioEnable(prefs: AudioPreferences(speed: 1.0));
+
+          final secondLink = pub.readingOrder[1];
+          final navigated = await harness.readium.goToLocator(
+            Locator(
+              href: secondLink.href,
+              type: secondLink.type ?? 'audio/mpeg',
+              locations: const Locations(position: 2, fragments: ['t=0']),
+            ),
+          );
+          expect(navigated, isTrue);
+
+          await waitUntil(
+            () => states.any((state) => state.currentLocator?.href == secondLink.href),
+            timeout: const Duration(seconds: 10),
+            reason: 'No timebased state reported the second track',
+          );
+          // Let any late emission land, so the check reads the final state.
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+
+          final locations = states.last.currentLocator?.locations;
+          expect(states.last.currentLocator?.href, secondLink.href);
+          expect(locations?.progression, isNotNull, reason: 'locator after goToLocator lacks progression');
+          expect(locations?.totalProgression, isNotNull, reason: 'locator after goToLocator lacks totalProgression');
+        });
+
         testWidgets('pause and backward seek do not trigger false stall recovery', (_) async {
           await harness.readium.setAudioRecoveryPolicy(
             const AudioRecoveryPolicy(

@@ -1548,22 +1548,27 @@ object ReadiumReader :
                     text = Locator.Text(),
                 )
             // An unmapped anchor must not replace the locator used by play(null).
-            if (navigator is SyncAudiobookNavigator) {
-                if (!navigator.seekToLocator(narrationLocator)) return
-            } else {
-                navigator.goToLocator(narrationLocator)
+            when (navigator) {
+                is SyncAudiobookNavigator -> {
+                    if (!navigator.seekToLocator(narrationLocator)) return
+                }
+
+                is AudiobookNavigator -> {
+                    // Publish upstream's landed locator: the requested one may lack progression
+                    // and tocHref, and a paused player emits no replacement.
+                    navigator.goToLocatorAndAwaitLocator(narrationLocator)?.let(navigator::onCurrentLocatorChanges)
+                    return
+                }
+
+                else -> {
+                    navigator.goToLocator(narrationLocator)
+                }
             }
             // navigator.goToLocator blocks until the seek lands (see AudiobookNavigator),
             // so reflect the confirmed position in state before returning. This is what a
             // subsequent play(null) reads to resume from, closing the seek→play race.
-            if (navigator is AudiobookNavigator && navigator !is SyncAudiobookNavigator) {
-                // A ToC-built locator has no progression or tocHref, and a paused player
-                // emits no replacement, so give it the same enrichment as playback locators.
-                navigator.onCurrentLocatorChanges(narrationLocator)
-            } else {
-                currentReadiumTimebasedState.value =
-                    currentReadiumTimebasedState.value.copyWith(currentLocator = narrationLocator)
-            }
+            currentReadiumTimebasedState.value =
+                currentReadiumTimebasedState.value.copyWith(currentLocator = narrationLocator)
 
             return
         }
