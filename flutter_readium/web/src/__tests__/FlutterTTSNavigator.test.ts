@@ -7,7 +7,14 @@
  * drive a fake speechSynthesis to pin down what happens once it does stall.
  */
 
-import { Link, Locator, LocatorLocations, TextElement, TextSegment } from "@readium/shared";
+import {
+  HTMLResourceContentIterator,
+  Link,
+  Locator,
+  LocatorLocations,
+  TextElement,
+  TextSegment,
+} from "@readium/shared";
 import {
   FlutterTTSNavigator,
   ProgressionHTMLResourceContentIterator,
@@ -582,6 +589,13 @@ describe("Dart-facing locators", () => {
 });
 
 describe("ProgressionHTMLResourceContentIterator", () => {
+  it("relies on private fields that upstream still has", () => {
+    // The subclass reads these by name; a rename upstream would silently drop progression.
+    const upstream = new HTMLResourceContentIterator({} as any, new Locator({ href: "a.html", type: "text/html" }));
+    expect(upstream).toHaveProperty("currentIndex");
+    expect(upstream).toHaveProperty("parsedElementRecipes");
+  });
+
   // Drives the parent's private state directly; this fails if upstream renames it.
   it("sets progression to the element's index over the element count", () => {
     const locator = new Locator({ href: "chap1.html", type: "text/html" });

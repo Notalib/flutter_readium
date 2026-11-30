@@ -23,7 +23,6 @@ import {
   HTMLResourceContentIterator,
   Link,
   Locator,
-  LocatorLocations,
   Manifest,
   PublicationContentIterator,
   TextElement,
@@ -43,6 +42,7 @@ import {
   enrichWithTocHref,
   enrichWithTotalProgression,
   flattenToc,
+  readingOrderPositions,
 } from "./locatorEnrich";
 import { ReadiumWebError, ReadiumWebErrorCode } from "../errors/ReadiumWebError";
 
@@ -162,10 +162,8 @@ function rewriteAsPageLabel(
 }
 
 /**
- * Sets each text element's `progression` to its index over the resource's
- * element count, as kotlin-toolkit's HtmlResourceContentIterator does.
- * Upstream's TS iterator leaves it out, so every TTS locator would sit at the
- * start of its resource. Reads the parent's private index and element list.
+ * Sets each text element's `progression` to its index over the resource's element count, as
+ * kotlin-toolkit's HtmlResourceContentIterator does. Reads the parent's private index and list.
  */
 export class ProgressionHTMLResourceContentIterator extends HTMLResourceContentIterator {
   next(): ContentElement {
@@ -291,14 +289,7 @@ export class FlutterTTSNavigator {
     this._positions =
       positions.length > 0
         ? positions
-        : (publication.manifest.readingOrder?.items ?? []).map(
-            (link: Link, index: number) =>
-              new Locator({
-                href: link.href,
-                type: link.type ?? "text/html",
-                locations: new LocatorLocations({ position: index + 1 }),
-              })
-          );
+        : readingOrderPositions(publication.manifest.readingOrder?.items ?? [], "text/html");
     this._pageBreakIds = pageBreakIdsFromManifest(publication.manifest);
     this._pageLabel = makePageLabelFormatter(publication.manifest);
     // Hard-reset Chrome's speechSynthesis on construction. Leftover state from

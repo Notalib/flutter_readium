@@ -8,7 +8,7 @@ import {
 import { ReadiumPublication, findLinkByHref } from "../utils/ReadiumExtensions";
 import { ComicRegion } from "../mediaoverlay/syncNarration";
 import { createLogger } from "../utils/ReadiumPluginLogger";
-import { enrichWithTotalProgression } from "./locatorEnrich";
+import { enrichWithTotalProgression, readingOrderPositions } from "./locatorEnrich";
 import {
   ComicTransform,
   IDENTITY,
@@ -125,15 +125,7 @@ export class FlutterDivinaNavigator {
     let positions = await publication.positionsFromManifest();
     if (positions.length === 0) {
       log.warn("No positions from manifest, falling back to readingOrder");
-      positions = publication.manifest.readingOrder.items.map(
-        (link: Link, index: number) =>
-          new Locator({
-            href: link.href,
-            type: link.type ?? "image/jpeg",
-            title: link.title,
-            locations: new LocatorLocations({ position: index + 1 }),
-          })
-      );
+      positions = readingOrderPositions(publication.manifest.readingOrder.items, "image/jpeg");
     }
 
     const nav = new FlutterDivinaNavigator(

@@ -61,6 +61,19 @@ export function enrichWithPosition(locator: Locator, positions: Locator[]): Loca
   });
 }
 
+/** One position per reading-order item, for publications without a positions list. */
+export function readingOrderPositions(readingOrder: Link[], defaultType: string): Locator[] {
+  return readingOrder.map(
+    (link, index) =>
+      new Locator({
+        href: link.href,
+        type: link.type ?? defaultType,
+        title: link.title,
+        locations: new LocatorLocations({ position: index + 1 }),
+      })
+  );
+}
+
 /**
  * Walks the `toc` link tree and returns a flat list of every entry.
  */
