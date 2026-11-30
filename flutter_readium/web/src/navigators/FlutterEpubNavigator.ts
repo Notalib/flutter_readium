@@ -94,7 +94,6 @@ export class FlutterEpubNavigator {
       }, TEXT_LOCATOR_DEBOUNCE_MS);
     };
 
-    const totalPositions = positions.length;
     const flatTocItems = flattenToc(publication.manifest.toc?.items ?? []);
     log.debug(`TOC flattened: ${flatTocItems.length} entries, positions: ${positions.length}`);
 
@@ -158,7 +157,7 @@ export class FlutterEpubNavigator {
         selectionHooks?.onViewChanged();
         emitTextLocatorDebounced(
           enrichWithTocHref(
-            enrichWithTotalProgression(_locator, totalPositions),
+            enrichWithTotalProgression(_locator, positions),
             flatTocItems
           )
         );

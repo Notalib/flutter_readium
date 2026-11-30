@@ -588,7 +588,7 @@ export class FlutterTTSNavigator {
       enrichWithTocHref(locator, this._flatToc),
       this._positions
     );
-    return enrichWithTotalProgression(withPosition, this._positions.length);
+    return enrichWithTotalProgression(withPosition, this._positions);
   }
 
   /** Shared by `_speakNext`/`_speakPrevious`. Returns `null` to skip the element. */

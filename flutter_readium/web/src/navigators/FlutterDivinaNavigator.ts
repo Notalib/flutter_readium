@@ -604,7 +604,7 @@ export class FlutterDivinaNavigator {
         type: this._items[index]?.type ?? "image/jpeg",
         locations: new LocatorLocations({ position: index + 1 }),
       });
-    return enrichWithTotalProgression(base, this.positions.length);
+    return enrichWithTotalProgression(base, this.positions);
   }
 
   private _emitCurrentLocator(): void {

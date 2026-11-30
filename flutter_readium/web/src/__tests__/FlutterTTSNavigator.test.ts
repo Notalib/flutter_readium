@@ -565,7 +565,8 @@ describe("Dart-facing locators", () => {
 
     const playing = payloads.find((p) => p.state === "playing");
     expect(playing.currentLocator.title).toBe("Chapter 2");
-    expect(playing.currentLocator.locations).toMatchObject({ position: 3, progression: 0.6, totalProgression: 0.65 });
+    // chap2.html spans positions 2–3 of 4: (2 - 1 + 0.6 * 2) / 4.
+    expect(playing.currentLocator.locations).toMatchObject({ position: 3, progression: 0.6, totalProgression: 0.55 });
   });
 
   it("carry the position on pause", () => {

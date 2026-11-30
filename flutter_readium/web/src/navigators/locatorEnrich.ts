@@ -1,40 +1,25 @@
 import { Locator, LocatorLocations, Link } from "@readium/shared";
 
 /**
- * Adds `totalProgression` to the emitted locator. The upstream ts-toolkit
- * navigator never populates this field — `Locator.serialize()` only forwards
- * it when already set — so we compute it from the positions list we already
- * have. Formula matches the upstream Readium positions-service convention:
- *
- *   (position - 1 + progression) / totalPositions
- *
- * `progression` (within-resource) falls back to 0 when undefined, which makes
- * the value coincide with `(position - 1) / totalPositions` for paginated
- * navigators that don't emit a sub-resource progression.
+ * Adds `totalProgression`, which upstream's navigators leave unset. A resource spanning several
+ * positions is interpolated over its span, so the value stays inside the locator's position.
  */
-export function enrichWithTotalProgression(
-  locator: Locator,
-  totalPositions: number
-): Locator {
-  if (totalPositions <= 0) return locator;
+export function enrichWithTotalProgression(locator: Locator, positions: Locator[]): Locator {
+  const total = positions.length;
+  if (total === 0) return locator;
   const position = locator.locations?.position;
   if (position === undefined || position <= 0) return locator;
-  const progression = locator.locations?.progression ?? 0;
-  const raw = (position - 1 + progression) / totalPositions;
+  const progression = locator.locations?.progression;
+  const targetPath = stripFragment(locator.href);
+  const inResource = positions.filter((p) => stripFragment(p.href) === targetPath);
+  const first = inResource[0]?.locations?.position;
+  // Without a progression or the resource in the list, only the position itself is known.
+  const raw =
+    progression == null || first == null
+      ? (position - 1 + (progression ?? 0)) / total
+      : (first - 1 + progression * inResource.length) / total;
   const totalProgression = Math.min(1, Math.max(0, raw));
-  return new Locator({
-    href: locator.href,
-    type: locator.type,
-    title: locator.title,
-    text: locator.text,
-    locations: new LocatorLocations({
-      fragments: locator.locations?.fragments,
-      progression: locator.locations?.progression,
-      position: locator.locations?.position,
-      totalProgression,
-      otherLocations: locator.locations?.otherLocations,
-    }),
-  });
+  return locator.copyWithLocations({ totalProgression });
 }
 
 /**
