@@ -39,17 +39,19 @@ function getIframeState(wnd: Window): IframeDecorationState {
  * Return the list of content-frame `Window`s for a navigator. Used for fanning
  * out CSS injection to every loaded EPUB iframe.
  *
- * Skips frames whose iframe is already detached: upstream's `window` getter throws
- * for those, and teardown (e.g. TTS clearing its decorations on close) still runs here.
+ * Frames whose iframe is gone are skipped. The toolkit's `window` getter throws
+ * for them, which happens when the app removes the reader view before the
+ * navigator is torn down.
  */
 export function navIframeWindows(
   nav: EpubNavigator | WebPubNavigator
 ): Window[] {
   const cframes: any[] = (nav as any)._cframes ?? [];
   const windows: Window[] = [];
-  for (const f of cframes) {
+  for (const frame of cframes) {
     try {
-      if (f?.window) windows.push(f.window);
+      const wnd = frame?.window as Window | undefined;
+      if (wnd) windows.push(wnd);
     } catch (err) {
       log.debug("Skipping detached frame:", err);
     }

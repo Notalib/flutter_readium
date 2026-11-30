@@ -31,6 +31,7 @@ import {
 } from "./navigators/FlutterAudioNavigator";
 import { AudioRecoveryPolicy, setCurrentAudioRecoveryPolicy } from "./navigators/AudioStreamErrorPolicy";
 import { FlutterTTSNavigator } from "./navigators/FlutterTTSNavigator";
+import { withFirstVisibleElement } from "./navigators/firstVisibleLocator";
 import { initializeMediaOverlayNavigator, initializeGuidedNavigationNavigator } from "./navigators/FlutterMediaOverlayNavigator";
 // Preferences
 import { setEpubPreferencesFromString, pluginPrefsFromJson } from "./preferences/FlutterEpubPreferences";
@@ -57,6 +58,33 @@ import { FontFamilyDeclaration, injectFontFacesIntoWindow, parseFontFamilyDeclar
 import { ReadiumWebError, ReadiumWebErrorCode, ResourceReadErrorReason } from "./errors/ReadiumWebError";
 
 const log = createLogger("Reader");
+
+/** Globals the comic helper bundle (`NotaComicBook`) defines in a comic chapter frame. */
+type ComicWindow = Window & {
+  comicBookPage?: {
+    onNarrationCue?: () => void;
+    exitNarrationMode?: () => void;
+  };
+  gotoComicFrame?: (id: string, duration: number) => void;
+  isNotaComicBook?: () => boolean;
+};
+
+/** Same test as the helper's `isNotaComicBook()` (`figureQuerySelector` in its `types.ts`). */
+const COMIC_FIGURE_SELECTOR = "body > figure:has(img:first-child + div.area)";
+
+/**
+ * Whether a chapter frame holds a Nota comic page. The helper bundle loads after the frame
+ * does, and the first cue often arrives before it, so this falls back to the frame's DOM.
+ */
+function isComicFrame(wnd: Window): boolean {
+  try {
+    const cw = wnd as ComicWindow;
+    if (cw.isNotaComicBook) return cw.isNotaComicBook();
+    return wnd.document?.querySelector(COMIC_FIGURE_SELECTOR) != null;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The subset of the upstream `VisualNavigator` surface that ReadiumReader drives.
@@ -126,6 +154,11 @@ class _ReadiumReader {
   private _publicationURL: string | undefined;
   /** Bumped by every open and close, so a fetch that finishes late cannot install its book. */
   private _openGeneration = 0;
+  /**
+   * Bumped by every teardown of the visual navigator. A navigator whose create finishes
+   * after a later open or close rendered into a container that has since been cleared.
+   */
+  private _viewGeneration = 0;
   private _nav: EpubNavigator | WebPubNavigator | undefined;
   /**
    * Render-only navigator for the DiViNa / CBZ profile (image comics). Kept
@@ -465,6 +498,8 @@ class _ReadiumReader {
     const fontFamilyDeclarations: FontFamilyDeclaration[] =
       parseFontFamilyDeclarations(fontFamilyDeclarationsJson);
 
+    // Until this open has closed the previous view, a failure belongs to it.
+    let isCurrentView = () => true;
     try {
       // Like the native reader views, render the publication openPublication made current.
       const publication = this._publication;
@@ -483,6 +518,18 @@ class _ReadiumReader {
       // advanced to another book.
       const keepAudio = !!this._audioNav && this._audioNavPublication === publication;
       this._close(undefined, keepAudio);
+      const viewGeneration = this._viewGeneration;
+      // Installs a visual navigator only if no later open or close replaced this view.
+      const installView = (nav: { destroy(): Promise<void> | void }, install: () => void) => {
+        if (viewGeneration !== this._viewGeneration) {
+          log.info("Discarding a visual navigator from a superseded open");
+          Promise.resolve(nav.destroy()).catch((err) => log.error("Error destroying navigator:", err));
+          return;
+        }
+        install();
+        this._bridge.emitReaderStatus(ReadiumReaderStatus.ready);
+      };
+      isCurrentView = () => viewGeneration === this._viewGeneration;
 
       // Emitted after the close so Dart still sees closed-then-loading, never the reverse.
       this._bridge.emitReaderStatus(ReadiumReaderStatus.loading);
@@ -534,11 +581,8 @@ class _ReadiumReader {
             publication,
             initialPosition,
             preferencesJsonString,
-            (nav) => {
-              this._nav = nav;
-              this._bridge.emitReaderStatus(ReadiumReaderStatus.ready);
-            },
-            (positions) => { this._positions = positions; },
+            (nav) => installView(nav, () => { this._nav = nav; }),
+            (positions) => { if (isCurrentView()) this._positions = positions; },
             (json) => { this._bridge.emitImageTapped(json); },
             (wnd) => {
               injectFontFacesIntoWindow(wnd, fontFamilyDeclarations);
@@ -561,11 +605,8 @@ class _ReadiumReader {
             publicationURL,
             initialPosition,
             preferencesJsonString,
-            (nav) => {
-              this._comicNav = nav;
-              this._bridge.emitReaderStatus(ReadiumReaderStatus.ready);
-            },
-            (positions) => { this._positions = positions; }
+            (nav) => installView(nav, () => { this._comicNav = nav; }),
+            (positions) => { if (isCurrentView()) this._positions = positions; }
           );
         } else {
           log.info("Publication conforms to WebPub profile");
@@ -574,10 +615,7 @@ class _ReadiumReader {
             publication,
             initialPosition,
             preferencesJsonString,
-            (nav) => {
-              this._nav = nav;
-              this._bridge.emitReaderStatus(ReadiumReaderStatus.ready);
-            },
+            (nav) => installView(nav, () => { this._nav = nav; }),
             fontFamilyDeclarations,
             this._selectionHooks
           );
@@ -586,10 +624,17 @@ class _ReadiumReader {
 
 
       // Audio may already be narrating, so snap the visual sync to the current cue.
-      this._replayDeferredVisualSync();
+      if (isCurrentView()) this._replayDeferredVisualSync();
     } catch (error) {
+      if (!isCurrentView()) {
+        // A newer open or a close owns the reader now; closing here would close that book.
+        log.info("Ignoring a failure from a superseded open:", error);
+        return;
+      }
       log.error("Failed to open publication:", error);
-      this.closePublication(error);
+      // Tear the view's session down but keep the publication current, so the next reader
+      // view mount can open it again. Only closePublication forgets it.
+      this._close(error, false);
       throw error;
     }
   }
@@ -858,6 +903,7 @@ class _ReadiumReader {
     // media-overlay sync callback (which guards on `this._nav`) becomes a no-op
     // even while the async destroy() below is still settling.
     const nav: VisualNavigatorLike | undefined = this._nav ?? this._comicNav;
+    this._viewGeneration++;
     this._nav = undefined;
     this._comicNav = undefined;
 
@@ -970,7 +1016,7 @@ class _ReadiumReader {
       const locator = locatorJson
         ? Locator.deserialize(JSON.parse(locatorJson)) ?? undefined
         : undefined;
-      this._ttsEngine.play(locator);
+      this._ttsEngine.play(locator && this._withFirstVisibleElementIfShown(locator));
       return;
     }
     if (!this._audioNav) return;
@@ -1110,6 +1156,10 @@ class _ReadiumReader {
       if (this._nav) {
         this._applyInternalDecorations("media_overlay_utterance", "[]");
         this._removeMOBreakCSSOnIframes();
+        // Return comic pages from the narrated panel to the full page, as native does on stop.
+        for (const wnd of navIframeWindows(this._nav)) {
+          (wnd as ComicWindow).comicBookPage?.exitNarrationMode?.();
+        }
       }
     }
   }
@@ -1193,8 +1243,11 @@ class _ReadiumReader {
   // ---------------------------------------------------------------------------
 
   /**
-   * Initialises (or re-initialises) the TTS engine and starts playback.
-   * Requires an EPUB or WebPub visual navigator to already be active.
+   * Initialises (or re-initialises) the TTS engine without starting it, like
+   * iOS and Android: callers start reading with `play()`. A `play()` without a
+   * locator starts at `fromLocatorJson`, or at the first element visible in
+   * the reader when `play()` runs. Requires an EPUB or WebPub visual navigator to already be
+   * active.
    */
   public async ttsEnable(prefsJson: string, fromLocatorJson?: string): Promise<void> {
     log.info("ttsEnable");
@@ -1205,6 +1258,10 @@ class _ReadiumReader {
     // Destroy any previous TTS session.
     this._ttsEngine?.destroy();
     const prefs = ttsPreferencesFromJson(JSON.parse(prefsJson));
+    const fromLocator = fromLocatorJson
+      ? Locator.deserialize(JSON.parse(fromLocatorJson)) ?? undefined
+      : undefined;
+    const nav = this._nav;
     this._ttsEngine = new FlutterTTSNavigator(
       this._nav,
       this._publication,
@@ -1212,12 +1269,26 @@ class _ReadiumReader {
       this._narrationSyncEnabled,
       this._decorations.utteranceStyle,
       this._decorations.rangeStyle,
-      (group, decorationsJson) => this._applyInternalDecorations(group, decorationsJson)
+      (group, decorationsJson) => this._applyInternalDecorations(group, decorationsJson),
+      () => {
+        if (fromLocator) return fromLocator;
+        // Undefined until the navigator has loaded its first resource.
+        const readerLocator: Locator | undefined = nav.currentLocator;
+        return readerLocator ? withFirstVisibleElement(readerLocator, navIframeWindows(nav)) : undefined;
+      }
     );
-    const fromLocator = fromLocatorJson
-      ? Locator.deserialize(JSON.parse(fromLocatorJson)) ?? undefined
-      : undefined;
-    await this._ttsEngine.play(fromLocator);
+  }
+
+  /**
+   * Adds the first visible element to `locator` when it is the position the
+   * reader shows. Apps pass the reader's own locator to `play()` to mean "from
+   * here", and its progression alone makes TTS start at the top of the chapter.
+   */
+  private _withFirstVisibleElementIfShown(locator: Locator): Locator {
+    const shown: Locator | undefined = this._nav?.currentLocator;
+    if (!this._nav || !shown || shown.href !== locator.href) return locator;
+    if (shown.locations.progression !== locator.locations.progression) return locator;
+    return withFirstVisibleElement(locator, navIframeWindows(this._nav));
   }
 
   /** Returns a JSON string containing available browser TTS voices. */
@@ -1245,27 +1316,39 @@ class _ReadiumReader {
   // Audio / Media Overlay API
   // ---------------------------------------------------------------------------
 
+  /** Whether the open publication is a comic, checking the loaded frames until one is found. */
+  private _detectComicBook(nav: EpubNavigator | WebPubNavigator, sourceLabel: string): boolean {
+    if (this._isComicBook) return true;
+    if (!navIframeWindows(nav).some(isComicFrame)) return false;
+    log.info(`${sourceLabel}: comic-book publication detected; skipping nav.go() for all cues`);
+    this._isComicBook = true;
+    // An earlier cue may have taken the text path and highlighted the whole figure,
+    // above the comic overlay. Comics use no highlight.
+    this._applyInternalDecorations("media_overlay_utterance", "[]");
+    return true;
+  }
+
   /**
    * Calls `window.gotoComicFrame(fragmentId, durationMs)` on the given iframe
    * window, retrying via requestAnimationFrame until `window.comicBookPage` is
    * available (it is initialised asynchronously inside a setTimeout + rAF in the
-   * helper bundle).
+   * helper bundle). The helper is fetched when the frame loads, which can take seconds on a
+   * first, slow load, hence about 3 s of frames.
    */
   private _callGotoComicFrame(
     wnd: Window,
     fragmentId: string,
     durationMs: number,
-    retriesLeft = 20
+    retriesLeft = 180
   ): void {
-    type ComicWindow = Window & {
-      comicBookPage?: unknown;
-      gotoComicFrame?: (id: string, duration: number) => void;
-    };
     const cw = wnd as ComicWindow;
     if (cw.comicBookPage) {
       log.debug(
         `[comic] gotoComicFrame("${fragmentId}", ${durationMs}ms)`
       );
+      // The helper shows the full page, not the panel, until narration is active.
+      // Native signals each cue the same way.
+      cw.comicBookPage.onNarrationCue?.();
       cw.gotoComicFrame?.(fragmentId, durationMs);
       return;
     }
@@ -1355,21 +1438,7 @@ class _ReadiumReader {
     );
 
     // --- Comic-book path ---
-    if (!this._isComicBook) {
-      const iframes = navIframeWindows(nav);
-      for (const wnd of iframes) {
-        const isComic = (
-          wnd as Window & { isNotaComicBook?: () => boolean }
-        ).isNotaComicBook;
-        if (typeof isComic === "function" && isComic()) {
-          log.info(`${sourceLabel}: comic-book publication detected; skipping nav.go() for all cues`);
-          this._isComicBook = true;
-          break;
-        }
-      }
-    }
-
-    if (this._isComicBook) {
+    if (this._detectComicBook(nav, sourceLabel)) {
       const iframes = navIframeWindows(nav);
 
       const targetWnd = iframes.find((w) => {
@@ -1428,7 +1497,17 @@ class _ReadiumReader {
 
     // --- Normal (non-comic) path ---
     const applyUtteranceDecoration = () => {
-      if (!this._decorations.utteranceStyle || !this._nav) return;
+      // nav.go() may have just loaded the first comic chapter, or a later cue found one.
+      if (!this._nav) return;
+      if (this._detectComicBook(this._nav, sourceLabel)) {
+        // If this is still the current cue, rerun it through the comic path to move to its panel.
+        if (key === this._lastMediaOverlayLocatorKey) {
+          this._lastMediaOverlayLocatorKey = null;
+          this._syncVisualToMediaOverlayLocator(textLocator, sourceLabel, durationMs);
+        }
+        return;
+      }
+      if (!this._decorations.utteranceStyle) return;
       try {
         const decoration = [
           {

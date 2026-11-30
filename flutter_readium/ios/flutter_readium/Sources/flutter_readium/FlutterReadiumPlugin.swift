@@ -820,11 +820,13 @@ extension FlutterReadiumPlugin {
     fromUrlStr: String,
   ) async -> Result<Publication, ReadiumError> {
     var url: URL
-    if fromUrlStr.hasPrefix("http") {
-      guard let httpUrl = URL(string: fromUrlStr) else {
+    // A string with a scheme (http(s), file, ...) is already a URL. Only plain paths go
+    // through fileURLWithPath, which would treat "file://..." as a literal path segment.
+    if fromUrlStr.range(of: "^[a-zA-Z][a-zA-Z0-9+.\\-]*://", options: .regularExpression) != nil {
+      guard let parsedUrl = URL(string: fromUrlStr) else {
         return .failure(ReadiumError.notFound("Invalid pub URL: \(fromUrlStr)"))
       }
-      url = httpUrl
+      url = parsedUrl
     } else {
       url = URL(fileURLWithPath: fromUrlStr)
     }
