@@ -81,8 +81,7 @@ export class FlutterWebPubNavigator {
           scrollVisibleIframes(direction);
         }
       },
-      menu: (_show) => {},
-      goProgression: (_shiftKey) => {
+      goProgression: () => {
         nav.goForward(true, () => {});
       },
     });
@@ -142,11 +141,11 @@ export class FlutterWebPubNavigator {
       log.info("WebPubNavigator loaded");
     } catch (error) {
       log.error("Failed to load WebPubNavigator:", error);
+      p.destroy();
       throw error;
     }
 
+    p.attachTo(nav);
     setNav(nav);
-
-    p.observe(window);
   }
 }

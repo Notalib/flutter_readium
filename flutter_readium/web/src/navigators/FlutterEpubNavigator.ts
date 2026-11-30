@@ -128,8 +128,7 @@ export class FlutterEpubNavigator {
           scrollVisibleIframes(direction);
         }
       },
-      menu: (_show) => {},
-      goProgression: (_shiftKey) => {
+      goProgression: () => {
         nav.goForward(true, () => {});
       },
     });
@@ -236,13 +235,13 @@ export class FlutterEpubNavigator {
       log.info("EpubNavigator loaded");
     } catch (error) {
       log.error("Failed to load EpubNavigator:", error);
+      p.destroy();
       throw error;
     }
 
+    p.attachTo(nav);
     setNav(nav);
     setPositions?.(positions);
-
-    p.observe(window);
 
     return new FlutterEpubNavigator(positions);
   }
