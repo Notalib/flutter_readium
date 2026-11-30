@@ -128,8 +128,12 @@ export class FlutterEpubNavigator {
           scrollVisibleIframes(direction);
         }
       },
-      goProgression: (_shiftKey) => {
-        nav.goForward(true, () => {});
+      goProgression: (backward) => {
+        if (backward) {
+          nav.goBackward(true, () => {});
+        } else {
+          nav.goForward(true, () => {});
+        }
       },
     });
 

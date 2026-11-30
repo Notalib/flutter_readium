@@ -3,7 +3,7 @@
 
 export interface PCallbacks {
   moveTo: (direction: 'left' | 'right' | 'up' | 'down') => void;
-  goProgression: (shiftKey?: boolean) => void;
+  goProgression: (backward: boolean) => void;
 }
 
 const directions: Record<string, 'left' | 'right' | 'up' | 'down'> = {
@@ -54,11 +54,11 @@ export default class Peripherals {
   }
 
   // Space is handled on keydown, like the arrows, so a Space that Flutter already used
-  // to activate a focused button arrives here prevented.
+  // to activate a focused button arrives here prevented. A held Space turns one page.
   onkeydown(e: KeyboardEvent) {
     if (isForHostApp(e)) return;
     if (e.code === 'Space') {
-      this.callbacks.goProgression(e.shiftKey);
+      if (!e.repeat) this.callbacks.goProgression(e.shiftKey);
       e.preventDefault();
       return;
     }

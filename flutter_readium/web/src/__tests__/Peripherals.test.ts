@@ -35,6 +35,13 @@ describe("Peripherals", () => {
     expect(goProgression).toHaveBeenCalledTimes(1);
   });
 
+  it("turns one page while Space is held and goes back on Shift+Space", () => {
+    press("Space");
+    expect(press("Space", document.body, { repeat: true }).defaultPrevented).toBe(true);
+    press("Space", document.body, { shiftKey: true });
+    expect(goProgression.mock.calls).toEqual([[false], [true]]);
+  });
+
   it.each(["input", "textarea", "select"])("ignores keys typed into a %s", (tag) => {
     const field = document.body.appendChild(document.createElement(tag));
     const e = press("Space", field);
