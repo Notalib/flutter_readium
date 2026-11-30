@@ -46,7 +46,7 @@ describe("wordLocatorForCharIndex", () => {
     const loc = wordLocatorForCharIndex(multi, 0, 5)!;
     expect(loc.text?.highlight).toBe("Hello");
     expect(loc.text?.before).toBe("Title. ");
-    expect(loc.text?.after).toBe(" brave new world.");
+    expect(loc.text?.after).toBe(" brave ");
   });
 
   it("highlights a word ending at the end of its segment", () => {
@@ -59,7 +59,7 @@ describe("wordLocatorForCharIndex", () => {
     const loc = wordLocatorForCharIndex(multi, 12, 3)!;
     expect(loc.text?.highlight).toBe("new");
     expect(getCssSelector(loc.locations)).toBe("p > em");
-    expect(loc.text?.after).toBe(" world.");
+    expect(loc.text?.after).toBe("");
   });
 
   it("anchors a segment's leading whitespace only once", () => {

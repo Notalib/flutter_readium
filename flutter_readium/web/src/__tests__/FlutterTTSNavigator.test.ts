@@ -7,7 +7,7 @@
  * drive a fake speechSynthesis to pin down what happens once it does stall.
  */
 
-import { Body, Locator, LocatorText, TextElement, TextSegment } from "@readium/shared";
+import { Body, Locator, LocatorLocations, LocatorText, TextElement, TextSegment } from "@readium/shared";
 import { FlutterTTSNavigator } from "../navigators/FlutterTTSNavigator";
 import { WebTTSPreferences } from "../preferences/FlutterTTSPreferences";
 
@@ -473,6 +473,47 @@ describe("word boundaries", () => {
 
   it("decorates a one-word utterance when only words are decorated", () => {
     expect(rangesFor(" Prologue")).toHaveLength(1);
+  });
+
+  it("does not stack a one-word range on a visible utterance decoration", () => {
+    expect(rangesFor(" Prologue", { style: "highlight", tint: "#ffffff00" })).toEqual([]);
+  });
+
+  it("decorates a one-word utterance whose utterance tint is transparent", () => {
+    expect(rangesFor(" Prologue", { style: "highlight", tint: "#00000000" })).toHaveLength(1);
+  });
+
+  it("decorates a spoken page label at its page mark, not as a word", () => {
+    const locator = new Locator({
+      href: "chap1.html",
+      type: "text/html",
+      locations: new LocatorLocations({ otherLocations: new Map([["cssSelector", "#p12"]]) }),
+      text: new LocatorText({ highlight: "12" }),
+    });
+    const ranges: any[] = [];
+    const nav = makeNavigator({
+      rangeStyle,
+      onApplyDecorations: (group, json) => {
+        if (group === "tts_range") ranges.push(...JSON.parse(json));
+      },
+    });
+    (nav as any)._pageBreakIds = new Set(["p12"]);
+    (nav as any)._prefs = { ...(nav as any)._prefs, pageBreakBehavior: "prefixLabel" };
+    speakElement(nav, new TextElement(locator, Body, [new TextSegment(locator, "Page 12")]));
+    const utterance = realUtterances()[0];
+    utterance.onstart!();
+    utterance.onboundary!({ name: "word", charIndex: 0, charLength: 4 });
+
+    expect(ranges.map((r) => r.locator.text.highlight)).toEqual(["12"]);
+  });
+
+  it("removes the shown word when range decoration is switched off", () => {
+    const applied: [string, string][] = [];
+    const nav = makeNavigator({ rangeStyle, onApplyDecorations: (group, json) => applied.push([group, json]) });
+    nav.updateDecorationStyles(null, null);
+
+    expect(applied).toContainEqual(["tts_range", "[]"]);
+    expect(applied).toContainEqual(["tts_utterance", "[]"]);
   });
 
   it("does not decorate a sentence that spans the whole utterance", () => {

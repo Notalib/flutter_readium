@@ -70,7 +70,8 @@ export function wordLocatorForCharIndex(
   const leading = segmentText.length - segmentText.trimStart().length;
   const before =
     (segment.locator.text?.before ?? "") + text.slice(start + leading, charIndex);
-  const after = text.slice(charIndex + highlight.length);
+  // Stop at the segment end: text past it is outside the decorator's search root.
+  const after = text.slice(charIndex + highlight.length, segmentEnd);
 
   return new Locator({
     href: segment.locator.href,
