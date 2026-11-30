@@ -5,7 +5,6 @@
  *  - Walk EPUB/WebPub text via PublicationContentIterator + HTMLResourceContentIterator.
  *  - Speak each TextElement via SpeechSynthesisUtterance.
  *  - Emit state payloads to window.updateTimebasedPlayerState (same contract as AudioNavigator).
- *  - Emit locator updates to window.updateTextLocator for position bookmarking.
  *  - Navigate the visual navigator to the current paragraph on each utterance start.
  *  - Apply utterance-level and word-level decorations via the onApplyDecorations callback
  *    when decoration styles are provided (set via setDecorationStyle on the Dart side).
@@ -103,10 +102,6 @@ function buildTTSStatePayload(
 
 function emitState(state: string, locator: Locator | null) {
   window.updateTimebasedPlayerState?.(buildTTSStatePayload(state, locator));
-}
-
-function emitLocator(locator: Locator) {
-  window.updateTextLocator?.(JSON.stringify(normalizeLocatorJson(locator)));
 }
 
 // ---------------------------------------------------------------------------
@@ -727,10 +722,9 @@ export class FlutterTTSNavigator {
       started = true;
       this._clearPendingTimers();
       if (!isCurrent()) return;
-      // Decoration calls keep the raw locator: they're href/cssSelector-based.
-      const enrichedLocator = this._forDart(element.locator);
-      emitState("playing", enrichedLocator);
-      emitLocator(enrichedLocator);
+      // Like native TTS, report progress in player states only. Text locators come from the
+      // visual navigator. Decoration calls keep the raw locator: they're href/cssSelector-based.
+      this._emitState("playing", element.locator);
       // Apply utterance-level decoration; always clear any stale range from the previous utterance.
       this._applyDecoration("tts_utterance", element.locator, this._utteranceStyle);
       this._onApplyDecorations?.("tts_range", "[]");
@@ -796,8 +790,6 @@ export class FlutterTTSNavigator {
       );
       if (segmentLocator) {
         this._emitState("playing", segmentLocator);
-        // NOTE: Do NOT call updateTextLocator here — sub-segment locators are
-        // not stable enough for bookmark/position-save purposes.
         // Skip the range decoration when the segment spans exactly the same
         // text as the utterance — otherwise the range highlight stacks on top
         // of the utterance highlight, double-decorating the whole paragraph.

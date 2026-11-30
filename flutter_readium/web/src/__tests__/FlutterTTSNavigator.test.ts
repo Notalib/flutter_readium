@@ -538,8 +538,8 @@ describe("Dart-facing locators", () => {
       totalProgression: 0.25,
       tocHref: "chap2.html#start",
     });
-    // Native text locators always carry a position, so the web TTS one does too.
-    expect(textLocators).toEqual([playing.currentLocator]);
+    // As on native, text locators come from the visual navigator, not from TTS.
+    expect(textLocators).toEqual([]);
   });
 
   it("carry the position and title that hold the element's progression", () => {
