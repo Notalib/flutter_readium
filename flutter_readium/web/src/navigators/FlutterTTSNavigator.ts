@@ -24,6 +24,7 @@ import {
   HTMLResourceContentIterator,
   Link,
   Locator,
+  LocatorLocations,
   Manifest,
   PublicationContentIterator,
   TextElement,
@@ -38,7 +39,12 @@ import {
 } from "../preferences/FlutterTTSPreferences";
 import { pickDefaultVoice, voicesLoaded } from "./defaultVoice";
 import { withQueryableCssSelector } from "./firstVisibleLocator";
-import { flattenToc, enrichWithTocHref } from "./locatorEnrich";
+import {
+  enrichWithPosition,
+  enrichWithTocHref,
+  enrichWithTotalProgression,
+  flattenToc,
+} from "./locatorEnrich";
 import { ReadiumWebError, ReadiumWebErrorCode } from "../errors/ReadiumWebError";
 
 const log = createLogger("TTS");
@@ -202,6 +208,8 @@ export class FlutterTTSNavigator {
    * behavior already present for visual navigation and audiobook playback.
    */
   private readonly _flatToc: Link[];
+  /** Publication positions, for `position` and `totalProgression` on Dart-facing locators. */
+  private readonly _positions: Locator[];
 
   /** Decoration style for the active utterance span (null = no utterance decoration). */
   private _utteranceStyle: object | null;
@@ -235,7 +243,8 @@ export class FlutterTTSNavigator {
     utteranceStyle: object | null = null,
     rangeStyle: object | null = null,
     onApplyDecorations: ((group: string, decorationsJson: string) => void) | null = null,
-    initialLocator?: () => Locator | undefined
+    initialLocator?: () => Locator | undefined,
+    positions: Locator[] = []
   ) {
     this._initialLocator = initialLocator;
     this._nav = nav;
@@ -246,6 +255,18 @@ export class FlutterTTSNavigator {
     this._rangeStyle = rangeStyle;
     this._onApplyDecorations = onApplyDecorations;
     this._flatToc = flattenToc(publication.manifest.toc?.items ?? []);
+    // The WebPub navigator has no positions list; its locators count reading-order items.
+    this._positions =
+      positions.length > 0
+        ? positions
+        : (publication.manifest.readingOrder?.items ?? []).map(
+            (link: Link, index: number) =>
+              new Locator({
+                href: link.href,
+                type: link.type ?? "text/html",
+                locations: new LocatorLocations({ position: index + 1 }),
+              })
+          );
     this._pageBreakIds = pageBreakIdsFromManifest(publication.manifest);
     this._pageLabel = makePageLabelFormatter(publication.manifest);
     // Hard-reset Chrome's speechSynthesis on construction. Leftover state from
@@ -370,7 +391,7 @@ export class FlutterTTSNavigator {
     log.debug("pause");
     this._paused = true;
     speechSynthesis.pause();
-    emitState("paused", this._currentElement?.locator ?? null);
+    this._emitState("paused", this._currentElement?.locator ?? null);
   }
 
   resume(): void {
@@ -378,7 +399,7 @@ export class FlutterTTSNavigator {
     log.debug("resume");
     this._paused = false;
     speechSynthesis.resume();
-    emitState("playing", this._currentElement?.locator ?? null);
+    this._emitState("playing", this._currentElement?.locator ?? null);
     if (this._startDeferred) {
       this._startDeferred = false;
       void this._speakNext();
@@ -396,7 +417,7 @@ export class FlutterTTSNavigator {
     this._iterator = null;
     this._currentElement = null;
     this._clearDecorations();
-    emitState("none", null);
+    this._emitState("none", null);
   }
 
   async next(): Promise<void> {
@@ -479,7 +500,7 @@ export class FlutterTTSNavigator {
     log.debug("_speakNext: hasNext =", hasNext);
     if (!hasNext) {
       log.info("TTS reached end of publication");
-      emitState("ended", this._currentElement?.locator ?? null);
+      this._emitState("ended", this._currentElement?.locator ?? null);
       return;
     }
 
@@ -528,6 +549,23 @@ export class FlutterTTSNavigator {
     }
     this._currentElement = finalElement;
     this._speakElement(finalElement);
+  }
+
+  private _emitState(state: string, locator: Locator | null): void {
+    emitState(state, locator ? this._forDart(locator) : null);
+  }
+
+  /**
+   * Adds what iOS and Android TTS locators carry and upstream's content
+   * iterator leaves out: apps need `tocHref` for chapter skip and `position`
+   * to track the reading position.
+   */
+  private _forDart(locator: Locator): Locator {
+    const withPosition = enrichWithPosition(
+      enrichWithTocHref(locator, this._flatToc),
+      this._positions
+    );
+    return enrichWithTotalProgression(withPosition, this._positions.length);
   }
 
   /** Shared by `_speakNext`/`_speakPrevious`. Returns `null` to skip the element. */
@@ -610,7 +648,7 @@ export class FlutterTTSNavigator {
       if (recovered) {
         log.warn(`${reason} persisted after recovery`, diagnostics);
         this._resetToIdle();
-        emitState("failure", element.locator);
+        this._emitState("failure", element.locator);
         return;
       }
       recovered = true;
@@ -628,7 +666,7 @@ export class FlutterTTSNavigator {
         } catch (e) {
           log.warn("speechSynthesis recovery failed:", e);
           this._resetToIdle();
-          emitState("failure", element.locator);
+          this._emitState("failure", element.locator);
         }
       }, STALL_RECOVERY_DELAY_MS);
     };
@@ -652,10 +690,8 @@ export class FlutterTTSNavigator {
       started = true;
       this._clearPendingTimers();
       if (!isCurrent()) return;
-      // Enrich with tocHref so chapter-aware Dart consumers (next/previous chapter,
-      // current-chapter display) work during TTS playback. Decoration calls keep the
-      // raw locator — they're href/cssSelector-based and don't need tocHref.
-      const enrichedLocator = enrichWithTocHref(element.locator, this._flatToc);
+      // Decoration calls keep the raw locator: they're href/cssSelector-based.
+      const enrichedLocator = this._forDart(element.locator);
       emitState("playing", enrichedLocator);
       emitLocator(enrichedLocator);
       // Apply utterance-level decoration; always clear any stale range from the previous utterance.
@@ -703,7 +739,7 @@ export class FlutterTTSNavigator {
       }
       log.warn("utterance.onerror", ev.error);
       this._resetToIdle();
-      emitState("failure", element.locator);
+      this._emitState("failure", element.locator);
     };
 
     // onboundary: emit sub-utterance locators for word/sentence granularity.
@@ -722,7 +758,7 @@ export class FlutterTTSNavigator {
         ev.charLength ?? 0
       );
       if (segmentLocator) {
-        emitState("playing", enrichWithTocHref(segmentLocator, this._flatToc));
+        this._emitState("playing", segmentLocator);
         // NOTE: Do NOT call updateTextLocator here — sub-segment locators are
         // not stable enough for bookmark/position-save purposes.
         // Skip the range decoration when the segment spans exactly the same

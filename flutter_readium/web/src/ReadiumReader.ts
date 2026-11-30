@@ -1270,7 +1270,8 @@ class _ReadiumReader {
         // Undefined until the navigator has loaded its first resource.
         const readerLocator: Locator | undefined = nav.currentLocator;
         return readerLocator ? withFirstVisibleElement(readerLocator, navIframeWindows(nav)) : undefined;
-      }
+      },
+      this._positions
     );
   }
 

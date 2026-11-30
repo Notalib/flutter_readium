@@ -1,12 +1,13 @@
 /**
- * Unit tests for navigators/locatorEnrich.ts → enrichWithTotalProgression.
+ * Unit tests for navigators/locatorEnrich.ts → enrichWithTotalProgression and
+ * enrichWithPosition.
  *
  * Formula: (position - 1 + progression) / totalPositions, clamped to [0, 1].
  * Falls back gracefully when position or progression are absent.
  */
 
 import { Locator, LocatorLocations } from "@readium/shared";
-import { enrichWithTotalProgression } from "../navigators/locatorEnrich";
+import { enrichWithPosition, enrichWithTotalProgression } from "../navigators/locatorEnrich";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -144,5 +145,40 @@ describe("enrichWithTotalProgression — normal computation", () => {
     const loc = makeLocator({ position: 1, progression: 0 });
     const result = enrichWithTotalProgression(loc, 1);
     expect(result.locations.totalProgression).toBeCloseTo(0.0);
+  });
+});
+
+describe("enrichWithPosition", () => {
+  const positions = [
+    makeLocator({ href: "chap1.xhtml", position: 1, progression: 0 }),
+    makeLocator({ href: "chap2.xhtml", position: 2, progression: 0 }),
+    makeLocator({ href: "chap2.xhtml", position: 3, progression: 0.5 }),
+  ];
+
+  it("uses the first position of the locator's resource", () => {
+    const loc = new Locator({
+      href: "chap2.xhtml",
+      type: "text/html",
+      locations: new LocatorLocations({ otherLocations: new Map([["cssSelector", "#p1"]]) }),
+    });
+    const result = enrichWithPosition(loc, positions);
+    expect(result.locations.position).toBe(2);
+    expect(result.locations.progression).toBeUndefined();
+    expect(result.locations.otherLocations?.get("cssSelector")).toBe("#p1");
+  });
+
+  it("ignores the href fragment", () => {
+    const result = enrichWithPosition(makeLocator({ href: "chap2.xhtml#p1" }), positions);
+    expect(result.locations.position).toBe(2);
+  });
+
+  it("keeps an existing position", () => {
+    const loc = makeLocator({ href: "chap2.xhtml", position: 3 });
+    expect(enrichWithPosition(loc, positions)).toBe(loc);
+  });
+
+  it("returns the locator unchanged when its resource has no position", () => {
+    const loc = makeLocator({ href: "missing.xhtml" });
+    expect(enrichWithPosition(loc, positions)).toBe(loc);
   });
 });
