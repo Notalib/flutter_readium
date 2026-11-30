@@ -3,7 +3,7 @@
 
 export interface PCallbacks {
   moveTo: (direction: 'left' | 'right' | 'up' | 'down') => void;
-  goProgression: (backward: boolean) => void;
+  goProgression: () => void;
 }
 
 const directions: Record<string, 'left' | 'right' | 'up' | 'down'> = {
@@ -19,7 +19,7 @@ const directions: Record<string, 'left' | 'right' | 'up' | 'down'> = {
  * but not text editing, which it leaves to the browser.
  */
 function isForHostApp(e: KeyboardEvent): boolean {
-  if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return true;
+  if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return true;
   const target = e.composedPath()[0] as HTMLElement | undefined;
   // Buttons keep Space for activation. tagName is lower case in XHTML book frames.
   return !!target && (
@@ -73,7 +73,7 @@ export default class Peripherals {
   onkeydown(e: KeyboardEvent) {
     if (isForHostApp(e)) return;
     if (e.code === 'Space') {
-      if (!e.repeat) this.callbacks.goProgression(e.shiftKey);
+      if (!e.repeat) this.callbacks.goProgression();
       e.preventDefault();
       return;
     }

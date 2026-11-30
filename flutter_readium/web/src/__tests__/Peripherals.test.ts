@@ -35,11 +35,10 @@ describe("Peripherals", () => {
     expect(goProgression).toHaveBeenCalledTimes(1);
   });
 
-  it("turns one page while Space is held and goes back on Shift+Space", () => {
+  it("turns one page while Space is held", () => {
     press("Space");
     expect(press("Space", document.body, { repeat: true }).defaultPrevented).toBe(true);
-    press("Space", document.body, { shiftKey: true });
-    expect(goProgression.mock.calls).toEqual([[false], [true]]);
+    expect(goProgression).toHaveBeenCalledTimes(1);
   });
 
   it.each(["input", "textarea", "select"])("ignores keys typed into a %s", (tag) => {
@@ -97,9 +96,11 @@ describe("Peripherals", () => {
     expect(moveTo).not.toHaveBeenCalled();
   });
 
-  it.each(["ctrlKey", "altKey", "metaKey"])("ignores arrows with %s", (modifier) => {
+  it.each(["ctrlKey", "altKey", "metaKey", "shiftKey"])("ignores keys with %s", (modifier) => {
     press("ArrowRight", document.body, { [modifier]: true });
+    press("Space", document.body, { [modifier]: true });
     expect(moveTo).not.toHaveBeenCalled();
+    expect(goProgression).not.toHaveBeenCalled();
   });
 
   it("does not act on keyup", () => {
