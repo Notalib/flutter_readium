@@ -1,4 +1,4 @@
-import { Locator, LocatorLocations, Link } from "@readium/shared";
+import { getTime, Locator, LocatorLocations, Link } from "@readium/shared";
 
 /**
  * Adds `totalProgression` to the emitted locator. The upstream ts-toolkit
@@ -80,6 +80,31 @@ export function enrichWithTocHref(locator: Locator, flatTocItems: Link[]): Locat
       otherLocations: merged,
     }),
   });
+}
+
+/**
+ * Returns the ToC entry playing at `time` in the audio resource `href`: the last entry
+ * for that resource whose `t=` start is at or before `time`. Matches iOS and Android:
+ * entries without a `t=` fragment are skipped, and ToC order is taken as time order.
+ */
+export function findAudioTocLink(
+  href: string,
+  time: number | undefined,
+  flatTocItems: Link[]
+): Link | undefined {
+  if (time === undefined) return undefined;
+  const targetPath = stripFragment(href);
+  let match: Link | undefined;
+  for (const link of flatTocItems) {
+    if (stripFragment(link.href) !== targetPath) continue;
+    const i = link.href.indexOf("#");
+    if (i === -1) continue;
+    const tocTime = getTime(new LocatorLocations({ fragments: [link.href.substring(i + 1)] }));
+    if (tocTime === undefined) continue;
+    if (tocTime > time) break;
+    match = link;
+  }
+  return match;
 }
 
 function findCurrentTocHref(

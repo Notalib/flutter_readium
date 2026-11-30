@@ -3,7 +3,8 @@ import {
   AudioNavigatorConfiguration,
   AudioNavigatorListeners,
 } from "@readium/navigator";
-import { getTime, Locator, LocatorLocations, Timeline } from "@readium/shared";
+import { getTime, Locator, LocatorLocations } from "@readium/shared";
+import { findAudioTocLink, flattenToc } from "./locatorEnrich";
 import { createLogger } from "../utils/ReadiumPluginLogger";
 import { ReadiumPublication, findLinkByHref } from "../utils/ReadiumExtensions";
 import { audioPreferencesFromJson } from "../preferences/FlutterAudioPreferences";
@@ -448,7 +449,7 @@ function _emitState(
   computeTotalProgression: (locator: Locator) => number | undefined,
   publicationTotalDurationMs: number | undefined,
   onTextLocatorChanged?: (locator: Locator, durationMs: number | undefined) => void,
-  getTocHref?: () => string | undefined
+  withChapter?: (locator: Locator) => Locator
 ): void {
   if (!_emissionsEnabled) {
     log.debug(
@@ -487,10 +488,8 @@ function _emitState(
       onTextLocatorChanged?.(textLocator, undefined);
     }
   } else {
-    const enriched = withTocHref(
-      withTotalProgression(locator, computeTotalProgression(locator)),
-      getTocHref?.()
-    );
+    const withProgression = withTotalProgression(locator, computeTotalProgression(locator));
+    const enriched = withChapter?.(withProgression) ?? withProgression;
     const totalProgressDuration = makeTotalProgressDurationMs(
       enriched,
       publicationTotalDurationMs
@@ -790,13 +789,21 @@ export class FlutterAudioNavigator {
     const computeTotalProgression = makeAudioTotalProgressionFn(publication);
     const publicationTotalDurationMs = makePublicationTotalDurationMs(publication);
 
-    // Build the publication timeline so we can extract the current ToC chapter
-    // href from `timelineItemChanged` events. Only used on the plain audiobook
-    // path (no locatorMapper); Media Overlay items already carry `tocHref` via
-    // `SyncNarrationItem.tocHref` (enriched by `enrichItemsWithToc`).
-    const timeline = locatorMapper ? undefined : Timeline.build(publication);
-    let currentTocHref: string | undefined;
-    const getTocHref = timeline ? () => currentTocHref : undefined;
+    // Plain audiobooks only: Media Overlay items already carry their ToC entry
+    // (`SyncNarrationItem.tocHref`, enriched by `enrichItemsWithToc`).
+    // Upstream `go()` keeps the caller's locator, which has no title for a restored
+    // position, so the title is always set here from the ToC, like iOS does.
+    const flatToc = flattenToc(publication.toc?.items ?? []);
+    const withChapter = locatorMapper
+      ? undefined
+      : (locator: Locator): Locator => {
+          const tocLink = findAudioTocLink(locator.href, getTime(locator.locations), flatToc);
+          const title =
+            tocLink?.title ??
+            findLinkByHref(publication.readingOrder.items, locator.href)?.title ??
+            locator.title;
+          return withTocHref(new Locator({ ...locator, title }), tocLink?.href);
+        };
 
     // Assigned after listener construction. Some timeout/error paths can run
     // before assignment, so cleanup guards every direct use.
@@ -989,7 +996,7 @@ export class FlutterAudioNavigator {
         computeTotalProgression,
         publicationTotalDurationMs,
         onTextLocatorChanged,
-        getTocHref
+        withChapter
       );
     };
 
@@ -1030,13 +1037,7 @@ export class FlutterAudioNavigator {
 
           updateResourceLoadingWatchdog();
         },
-        timelineItemChanged: (item) => {
-          if (timeline && item) {
-            const link = timeline.linkFor(item);
-            currentTocHref = link?.href;
-            log.debug("timelineItemChanged", item.title, "→ tocHref:", currentTocHref ?? "(none)");
-          }
-        },
+        timelineItemChanged: () => {},
         play: (locator) => {
           log.info("play event", locator?.href, locator?.locations?.fragments?.[0] ?? "");
           playbackRequested = true;
