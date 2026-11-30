@@ -94,6 +94,8 @@ let synth: FakeSpeechSynthesis;
 let states: string[];
 /** Every timebased state payload sent to Dart. */
 let payloads: any[];
+/** Every text locator sent to Dart. */
+let textLocators: any[];
 
 /** Utterances the navigator spoke, excluding the zero-length priming ones. */
 function realUtterances(): FakeUtterance[] {
@@ -154,6 +156,7 @@ beforeEach(() => {
   synth = new FakeSpeechSynthesis();
   states = [];
   payloads = [];
+  textLocators = [];
   (globalThis as any).speechSynthesis = synth;
   (globalThis as any).SpeechSynthesisUtterance = FakeUtterance;
   (globalThis as any).window = {
@@ -161,7 +164,7 @@ beforeEach(() => {
       payloads.push(JSON.parse(json));
       states.push(JSON.parse(json).state);
     },
-    updateTextLocator: () => {},
+    updateTextLocator: (json: string) => textLocators.push(JSON.parse(json)),
   };
 });
 
@@ -535,6 +538,8 @@ describe("Dart-facing locators", () => {
       totalProgression: 0.25,
       tocHref: "chap2.html#start",
     });
+    // Native text locators always carry a position, so the web TTS one does too.
+    expect(textLocators).toEqual([playing.currentLocator]);
   });
 
   it("carry the position and title that hold the element's progression", () => {

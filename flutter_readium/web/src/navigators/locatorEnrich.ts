@@ -38,10 +38,8 @@ export function enrichWithTotalProgression(
 }
 
 /**
- * Adds `position` to a locator that has none: the last entry of `positions` in
- * the locator's resource that starts at or before the locator's `progression`
- * (the first entry when it has none). Also takes that entry's `title` when the
- * locator has none, as the visual navigator's locators carry it.
+ * Adds a missing `position`, and `title`, from the last `positions` entry in the locator's
+ * resource that starts at or before its `progression`. Upstream's TTS iterator sets neither.
  */
 export function enrichWithPosition(locator: Locator, positions: Locator[]): Locator {
   if (locator.locations?.position != null) return locator;
@@ -57,17 +55,9 @@ export function enrichWithPosition(locator: Locator, positions: Locator[]): Loca
   const position = match?.locations?.position;
   if (position == null) return locator;
   return new Locator({
-    href: locator.href,
-    type: locator.type,
+    ...locator,
     title: locator.title ?? match?.title,
-    text: locator.text,
-    locations: new LocatorLocations({
-      fragments: locator.locations?.fragments,
-      progression: locator.locations?.progression,
-      position,
-      totalProgression: locator.locations?.totalProgression,
-      otherLocations: locator.locations?.otherLocations,
-    }),
+    locations: new LocatorLocations({ ...locator.locations, position }),
   });
 }
 
