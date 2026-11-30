@@ -166,6 +166,43 @@ function rewriteAsPageLabel(
   return new TextElement(element.locator, element.role, newSegments, element._attributes);
 }
 
+/**
+ * Sets each text element's `progression` to its index over the resource's
+ * element count, as kotlin-toolkit's HtmlResourceContentIterator does.
+ * Upstream's TS iterator leaves it out, so every TTS locator would sit at the
+ * start of its resource. Reads the parent's private index and element list.
+ */
+export class ProgressionHTMLResourceContentIterator extends HTMLResourceContentIterator {
+  next(): ContentElement {
+    return this._withProgression(super.next());
+  }
+
+  previous(): ContentElement {
+    return this._withProgression(super.previous());
+  }
+
+  private _withProgression(element: ContentElement): ContentElement {
+    const internals = this as unknown as {
+      currentIndex: number | null;
+      parsedElementRecipes: { elements: unknown[] } | null;
+    };
+    const index = internals.currentIndex;
+    const count = internals.parsedElementRecipes?.elements.length ?? 0;
+    if (!(element instanceof TextElement) || index == null || count === 0) return element;
+    const progression = index / count;
+    // Segments get the element's value so word-boundary states don't jump back.
+    const segments = element.segments.map(
+      (seg) => new TextSegment(seg.locator.copyWithLocations({ progression }), seg.text, seg._attributes)
+    );
+    return new TextElement(
+      element.locator.copyWithLocations({ progression }),
+      element.role,
+      segments,
+      element._attributes
+    );
+  }
+}
+
 export class FlutterTTSNavigator {
   private readonly _nav: AnyNavigator;
   private readonly _publication: ReadiumPublication;
@@ -359,7 +396,7 @@ export class FlutterTTSNavigator {
       startLocator,
       [
         (resource, locator) =>
-          new HTMLResourceContentIterator(resource, withQueryableCssSelector(locator)),
+          new ProgressionHTMLResourceContentIterator(resource, withQueryableCssSelector(locator)),
       ]
     );
     // Give Chromium's TTS state machine a tick to settle after cancel().

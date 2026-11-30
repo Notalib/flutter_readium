@@ -7,8 +7,11 @@
  * drive a fake speechSynthesis to pin down what happens once it does stall.
  */
 
-import { Link, Locator, LocatorLocations, TextElement } from "@readium/shared";
-import { FlutterTTSNavigator } from "../navigators/FlutterTTSNavigator";
+import { Link, Locator, LocatorLocations, TextElement, TextSegment } from "@readium/shared";
+import {
+  FlutterTTSNavigator,
+  ProgressionHTMLResourceContentIterator,
+} from "../navigators/FlutterTTSNavigator";
 import { WebTTSPreferences } from "../preferences/FlutterTTSPreferences";
 
 const STALL_WATCHDOG_MS = 8000;
@@ -97,10 +100,10 @@ function realUtterances(): FakeUtterance[] {
   return synth.spoken.filter((u) => u.text !== "");
 }
 
-function makeElement(text: string, href = "chap1.html"): TextElement {
+function makeElement(text: string, href = "chap1.html", progression?: number): TextElement {
   return {
     text,
-    locator: new Locator({ href, type: "text/html" }),
+    locator: new Locator({ href, type: "text/html", locations: new LocatorLocations({ progression }) }),
     segments: [],
   } as unknown as TextElement;
 }
@@ -534,6 +537,25 @@ describe("Dart-facing locators", () => {
     });
   });
 
+  it("carry the position and title that hold the element's progression", () => {
+    const titled = (n: number, progression: number) =>
+      new Locator({
+        href: "chap2.html",
+        type: "text/html",
+        title: "Chapter 2",
+        locations: new LocatorLocations({ position: n, progression }),
+      });
+    const nav = makeNavigator({
+      positions: [position("chap1.html", 1), titled(2, 0), titled(3, 0.5), position("chap3.html", 4)],
+    });
+    speakElement(nav, makeElement("Hello", "chap2.html", 0.6));
+    realUtterances()[0].onstart!();
+
+    const playing = payloads.find((p) => p.state === "playing");
+    expect(playing.currentLocator.title).toBe("Chapter 2");
+    expect(playing.currentLocator.locations).toMatchObject({ position: 3, progression: 0.6, totalProgression: 0.65 });
+  });
+
   it("carry the position on pause", () => {
     const nav = makeNavigator({ positions: [position("chap1.html", 1), position("chap2.html", 2)] });
     (nav as any)._currentElement = makeElement("Hello", "chap2.html");
@@ -551,5 +573,24 @@ describe("Dart-facing locators", () => {
 
     const playing = payloads.find((p) => p.state === "playing");
     expect(playing.currentLocator.locations).toMatchObject({ position: 2, totalProgression: 0.5 });
+  });
+});
+
+describe("ProgressionHTMLResourceContentIterator", () => {
+  // Drives the parent's private state directly; this fails if upstream renames it.
+  it("sets progression to the element's index over the element count", () => {
+    const locator = new Locator({ href: "chap1.html", type: "text/html" });
+    const iterator = new ProgressionHTMLResourceContentIterator({} as any, locator);
+    const segment = new TextSegment(locator, "Hello", []);
+    const internals = iterator as any;
+    internals.currentIndex = 1;
+    internals.parsedElementRecipes = { elements: [{}, {}, {}, {}], startIndex: 0 };
+    internals.currentElement = { delta: 1, element: new TextElement(locator, {} as any, [segment], []) };
+
+    const element = iterator.next() as TextElement;
+
+    expect(element.locator.locations.progression).toBe(0.25);
+    expect(element.segments[0].locator.locations.progression).toBe(0.25);
+    expect(element.segments[0].text).toBe("Hello");
   });
 });

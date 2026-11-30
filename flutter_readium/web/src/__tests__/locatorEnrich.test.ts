@@ -177,6 +177,19 @@ describe("enrichWithPosition", () => {
     expect(enrichWithPosition(loc, positions)).toBe(loc);
   });
 
+  it("uses the last position that starts at or before the locator's progression", () => {
+    expect(enrichWithPosition(makeLocator({ href: "chap2.xhtml", progression: 0.49 }), positions).locations.position).toBe(2);
+    expect(enrichWithPosition(makeLocator({ href: "chap2.xhtml", progression: 0.5 }), positions).locations.position).toBe(3);
+    expect(enrichWithPosition(makeLocator({ href: "chap2.xhtml", progression: 0.9 }), positions).locations.position).toBe(3);
+  });
+
+  it("takes the position's title when the locator has none", () => {
+    const titled = [new Locator({ href: "chap1.xhtml", type: "text/html", title: "Chapter 1", locations: new LocatorLocations({ position: 1 }) })];
+    expect(enrichWithPosition(makeLocator({ href: "chap1.xhtml" }), titled).title).toBe("Chapter 1");
+    const own = new Locator({ href: "chap1.xhtml", type: "text/html", title: "Own", locations: new LocatorLocations({}) });
+    expect(enrichWithPosition(own, titled).title).toBe("Own");
+  });
+
   it("returns the locator unchanged when its resource has no position", () => {
     const loc = makeLocator({ href: "missing.xhtml" });
     expect(enrichWithPosition(loc, positions)).toBe(loc);

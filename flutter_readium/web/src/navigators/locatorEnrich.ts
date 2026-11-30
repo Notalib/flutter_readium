@@ -38,21 +38,28 @@ export function enrichWithTotalProgression(
 }
 
 /**
- * Adds `position` to a locator that has none: the first entry of `positions`
- * in the locator's resource. Upstream's HTML content iterator, which TTS reads
- * from, emits locators with neither position nor progression, so this places
- * the element at the start of its resource.
+ * Adds `position` to a locator that has none: the last entry of `positions` in
+ * the locator's resource that starts at or before the locator's `progression`
+ * (the first entry when it has none). Also takes that entry's `title` when the
+ * locator has none, as the visual navigator's locators carry it.
  */
 export function enrichWithPosition(locator: Locator, positions: Locator[]): Locator {
   if (locator.locations?.position != null) return locator;
   const targetPath = stripFragment(locator.href);
-  const position = positions.find((p) => stripFragment(p.href) === targetPath)?.locations
-    ?.position;
+  const progression = locator.locations?.progression ?? 0;
+  let match: Locator | undefined;
+  for (const p of positions) {
+    if (stripFragment(p.href) !== targetPath) continue;
+    // An entry without progression can't be placed, so only the first one counts.
+    if (match && !((p.locations?.progression ?? Infinity) <= progression)) break;
+    match = p;
+  }
+  const position = match?.locations?.position;
   if (position == null) return locator;
   return new Locator({
     href: locator.href,
     type: locator.type,
-    title: locator.title,
+    title: locator.title ?? match?.title,
     text: locator.text,
     locations: new LocatorLocations({
       fragments: locator.locations?.fragments,

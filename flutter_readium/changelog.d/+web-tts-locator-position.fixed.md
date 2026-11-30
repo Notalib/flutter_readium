@@ -1,3 +1,3 @@
 **Web: TTS player states now carry the reading position.**
-During read-aloud, `onTimebasedPlayerStateChanged` locators had no `position` or `totalProgression`, and paused, ended and failure states also lacked `tocHref`, so an app could not track the position or skip chapters from them.
-They now carry all three, as on iOS and Android. `position` is the first position of the spoken resource, and `progression` within the resource stays unset.
+During read-aloud, `onTimebasedPlayerStateChanged` locators had no `position`, `progression`, `totalProgression` or `title`, and paused, ended and failure states also lacked `tocHref`, so an app could not show the chapter or progress, or skip chapters.
+They now carry all of these, as on iOS and Android. `progression` is the spoken element's index over the resource's element count, as on Android.
