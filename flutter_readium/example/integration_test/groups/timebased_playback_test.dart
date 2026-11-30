@@ -139,13 +139,21 @@ void main() {
           reason: 'Reader did not seek to the later cue in the same section',
         );
         states.clear();
-        await harness.readium.goToLocator(
+        final unknownAnchorNavigated = await harness.readium.goToLocator(
           Locator(
             href: '38533-0002-generic.xhtml',
             type: 'application/xhtml+xml',
             locations: const Locations(cssSelector: '#unknown-anchor'),
           ),
         );
+        // Web still reports true for every jump (#370).
+        if (!kIsWeb) {
+          expect(
+            unknownAnchorNavigated,
+            isFalse,
+            reason: 'An anchor without narration audio must report a failed jump',
+          );
+        }
         await harness.readium.play(null);
         await waitWithPump(
           tester,
@@ -657,6 +665,73 @@ void main() {
             reason: 'Healthy playback after a track change was mistaken for a stall',
           );
           await harness.readium.pause();
+        });
+
+        // Regression: a paused goToLocator published the requested locator as given. One built
+        // from a ToC link has only `t=`, so the state lacked progression until playback resumed.
+        testWidgets('paused goToLocator publishes a locator with progressions', (_) async {
+          final path = harness.fixturePath(
+            FixtureKeys.audiobook,
+            reason: 'Fixture ${FixtureKeys.audiobook} missing from asset bundle',
+          );
+          final pub = await harness.readium.openPublication(path);
+          expect(pub.readingOrder.length, greaterThanOrEqualTo(2));
+
+          final states = <ReadiumTimebasedState>[];
+          final sub = harness.readium.onTimebasedPlayerStateChanged.listen(states.add);
+          addTearDown(sub.cancel);
+
+          await harness.readium.audioEnable(prefs: AudioPreferences(speed: 1.0));
+          // Play, then pause, as a reader does before skipping a chapter.
+          await harness.readium.play(null);
+          await waitUntil(
+            () => states.any(
+              (s) => s.state == TimebasedState.playing && (s.currentOffset ?? Duration.zero) > Duration.zero,
+            ),
+            timeout: const Duration(seconds: 10),
+            reason: 'Never reached playing state',
+          );
+          await harness.readium.pause();
+          await waitUntil(
+            () => states.last.state == TimebasedState.paused,
+            timeout: const Duration(seconds: 10),
+            reason: 'pause() did not produce a paused state',
+          );
+
+          final secondLink = pub.readingOrder[1];
+          final navigated = await harness.readium.goToLocator(
+            Locator(
+              href: secondLink.href,
+              type: secondLink.type ?? 'audio/mpeg',
+              locations: const Locations(position: 2, fragments: ['t=0']),
+            ),
+          );
+          expect(navigated, isTrue);
+
+          await waitUntil(
+            () => states.any(
+              (state) =>
+                  state.state == TimebasedState.paused &&
+                  state.currentLocator?.href == secondLink.href &&
+                  state.currentLocator?.locations?.progression != null,
+            ),
+            timeout: const Duration(seconds: 10),
+            reason: 'Never reported the second track paused with a progression',
+          );
+
+          // The player's own locator arrives once the track loads; every state before that is
+          // what an app reads for a bookmark made right after the skip.
+          final incomplete = states
+              .map((state) => state.currentLocator)
+              .where(
+                (locator) =>
+                    locator?.href == secondLink.href &&
+                    (locator?.locations?.progression == null ||
+                        locator?.locations?.totalProgression == null ||
+                        locator?.locations?.tocHref == null),
+              )
+              .toList();
+          expect(incomplete, isEmpty, reason: 'States after goToLocator lacked progression or tocHref');
         });
 
         testWidgets('pause and backward seek do not trigger false stall recovery', (_) async {

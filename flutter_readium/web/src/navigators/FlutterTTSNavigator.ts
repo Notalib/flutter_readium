@@ -462,7 +462,13 @@ export class FlutterTTSNavigator {
     speechSynthesis.cancel();
     this._iterator = null;
     this._currentElement = null;
-    this._clearDecorations();
+    // Teardown must never throw: the caller is usually closing or reopening the
+    // publication, and the frames these highlights live in may already be gone.
+    try {
+      this._clearDecorations();
+    } catch (error) {
+      log.debug("destroy: clearing decorations failed:", error);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -604,6 +610,44 @@ export class FlutterTTSNavigator {
     const isPageLabel =
       this._prefs.pageBreakBehavior === "prefixLabel" && isPageBreak(element, this._pageBreakIds);
 
+    // Shared by the watchdog and the no-start onend: retry once, then fail.
+    const recoverOrFail = (reason: string, extra: Record<string, unknown> = {}) => {
+      // Logged in full because the trigger is rare and not reproducible on
+      // healthy hardware — these fields are the only evidence we get.
+      const diagnostics = {
+        voice: utterance.voice?.name ?? "(default)",
+        localService: utterance.voice?.localService ?? null,
+        speaking: speechSynthesis.speaking,
+        pending: speechSynthesis.pending,
+        paused: speechSynthesis.paused,
+        ...extra,
+      };
+      if (recovered) {
+        log.warn(`${reason} persisted after recovery`, diagnostics);
+        this._resetToIdle();
+        emitState("failure", element.locator);
+        return;
+      }
+      recovered = true;
+      log.warn(`${reason} — attempting recovery`, diagnostics);
+      try { speechSynthesis.cancel(); } catch { /* ignore */ }
+      this._recoveryTimer = setTimeout(() => {
+        this._recoveryTimer = null;
+        if (started || !isCurrent()) return;
+        try {
+          // Prime, then re-speak. Re-using the utterance is supported —
+          // its event handlers fire for each speak() cycle.
+          speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+          speechSynthesis.speak(utterance);
+          armWatchdog();
+        } catch (e) {
+          log.warn("speechSynthesis recovery failed:", e);
+          this._resetToIdle();
+          emitState("failure", element.locator);
+        }
+      }, STALL_RECOVERY_DELAY_MS);
+    };
+
     const armWatchdog = () => {
       this._clearPendingTimers();
       this._watchdog = setTimeout(() => {
@@ -614,40 +658,7 @@ export class FlutterTTSNavigator {
           armWatchdog();
           return;
         }
-        // Logged in full because the trigger is rare and not reproducible on
-        // healthy hardware — these fields are the only evidence we get.
-        const diagnostics = {
-          voice: utterance.voice?.name ?? "(default)",
-          localService: utterance.voice?.localService ?? null,
-          speaking: speechSynthesis.speaking,
-          pending: speechSynthesis.pending,
-          paused: speechSynthesis.paused,
-          waitedMs: STALL_WATCHDOG_MS,
-        };
-        if (recovered) {
-          log.warn("speechSynthesis stall persisted after recovery", diagnostics);
-          this._resetToIdle();
-          emitState("failure", element.locator);
-          return;
-        }
-        recovered = true;
-        log.warn("speechSynthesis stall detected — attempting recovery", diagnostics);
-        try { speechSynthesis.cancel(); } catch { /* ignore */ }
-        this._recoveryTimer = setTimeout(() => {
-          this._recoveryTimer = null;
-          if (started || !isCurrent()) return;
-          try {
-            // Prime, then re-speak. Re-using the utterance is supported —
-            // its event handlers fire for each speak() cycle.
-            speechSynthesis.speak(new SpeechSynthesisUtterance(""));
-            speechSynthesis.speak(utterance);
-            armWatchdog();
-          } catch (e) {
-            log.warn("speechSynthesis recovery failed:", e);
-            this._resetToIdle();
-            emitState("failure", element.locator);
-          }
-        }, STALL_RECOVERY_DELAY_MS);
+        recoverOrFail("speechSynthesis stall", { waitedMs: STALL_WATCHDOG_MS });
       }, STALL_WATCHDOG_MS);
     };
 
@@ -681,7 +692,15 @@ export class FlutterTTSNavigator {
     };
 
     utterance.onend = () => {
-      log.debug("utterance.onend");
+      log.debug("utterance.onend", { started });
+      // A stuck engine ends every utterance at once without starting it.
+      // Advancing on that would race through the rest of the publication.
+      if (!started && isCurrent()) {
+        // The recovery cancel() may end the original attempt; the re-speak is still pending.
+        if (this._recoveryTimer !== null) return;
+        recoverOrFail("utterance ended without starting");
+        return;
+      }
       this._clearPendingTimers();
       if (!isCurrent()) return;
       this._speakNext();

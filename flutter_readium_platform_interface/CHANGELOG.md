@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 <!-- towncrier release notes start -->
 
+## [0.10.2] - 2026-11-30
+
+### Added
+
+- **`ReadiumError.reason` exposes `details.reason`.**
+  It carries the finer cause within a code, such as `missing`, `empty` or `undecodable` for a broken audio track on web.
+
 ## [0.10.1] - 2026-11-23
 
 No significant changes.
