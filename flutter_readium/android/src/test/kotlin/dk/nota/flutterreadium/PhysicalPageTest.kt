@@ -37,11 +37,68 @@ internal class PhysicalPageTest {
             page("EPUB/two.xhtml#utan-titel", null),
         )
 
-    private fun pages(vararg overlays: List<String>): List<String?> =
+    private fun pages(vararg overlays: List<String>): List<String?> = pages(emptyMap(), *overlays)
+
+    private fun pages(
+        documentIds: Map<String, List<String>>,
+        vararg overlays: List<String>,
+    ): List<String?> =
         overlays
             .map { texts -> FlutterMediaOverlay(texts.map(::item)) }
-            .withPhysicalPages(pageList)
+            .withPhysicalPages(pageList, documentIds)
             .flatMap { it!!.items.map { item -> item.physicalPage } }
+
+    @Test
+    fun `a page break without a narration cue applies to the text after it`() {
+        assertEquals(
+            listOf(null, "21"),
+            pages(
+                mapOf("EPUB/one.xhtml" to listOf("forord", "p21", "a")),
+                listOf("EPUB/one.xhtml#forord", "EPUB/one.xhtml#a"),
+            ),
+        )
+    }
+
+    @Test
+    fun `an uncued page break at the start of a resource applies to its first text`() {
+        assertEquals(
+            listOf("21", "22"),
+            pages(
+                mapOf(
+                    "EPUB/one.xhtml" to listOf("p21", "a"),
+                    "EPUB/two.xhtml" to listOf("section", "p22", "b"),
+                ),
+                listOf("EPUB/one.xhtml#a"),
+                listOf("EPUB/two.xhtml#b"),
+            ),
+        )
+    }
+
+    @Test
+    fun `text before the first page break in a resource keeps the previous page`() {
+        assertEquals(
+            listOf("21", "21", "22"),
+            pages(
+                mapOf(
+                    "EPUB/one.xhtml" to listOf("p21", "a"),
+                    "EPUB/two.xhtml" to listOf("b", "p22", "c"),
+                ),
+                listOf("EPUB/one.xhtml#a"),
+                listOf("EPUB/two.xhtml#b", "EPUB/two.xhtml#c"),
+            ),
+        )
+    }
+
+    @Test
+    fun `an item missing from the document ids falls back to an exact page break match`() {
+        assertEquals(
+            listOf("22", "22"),
+            pages(
+                mapOf("EPUB/two.xhtml" to listOf("b")),
+                listOf("EPUB/two.xhtml#p22", "EPUB/two.xhtml#c"),
+            ),
+        )
+    }
 
     @Test
     fun `items get the latest page break, also across resources`() {

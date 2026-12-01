@@ -148,13 +148,37 @@ extension Publication {
   }
 
   func getSyncNarrationMediaOverlays() async -> [FlutterMediaOverlay]? {
+    let overlays: [FlutterMediaOverlay]?
     if (containsGuidedNavigationMediaOverlays) {
-      return await getGuidedNavigationMediaOverlays()?.withPhysicalPages(pageList)
+      overlays = await getGuidedNavigationMediaOverlays()
     }
     else if (containsSyncNarration) {
-      return await getMediaOverlays()?.withPhysicalPages(pageList)
+      overlays = await getMediaOverlays()
     }
-    return nil
+    else {
+      return nil
+    }
+    guard let overlays else { return nil }
+    let documentIds = await pageBreakDocumentIds(overlays)
+    return overlays.withPhysicalPages(pageList, documentIds: documentIds)
+  }
+
+  /// Element ids in document order for every narrated text file that holds a `pageList` entry,
+  /// keyed by `FlutterMediaOverlayItem.textFile`. Files without page breaks are not read.
+  private func pageBreakDocumentIds(_ overlays: [FlutterMediaOverlay]) async -> [String: [String]] {
+    let pageFiles = Set(pageList.compactMap { link in
+      link.href.split(separator: "#", maxSplits: 1).first.map { [FlutterMediaOverlay].normalizedPath(String($0)) }
+    })
+    if pageFiles.isEmpty { return [:] }
+
+    var result: [String: [String]] = [:]
+    for textFile in Set(overlays.flatMap(\.items).map(\.textFile)).sorted()
+    where pageFiles.contains([FlutterMediaOverlay].normalizedPath(textFile)) {
+      if let tree = await xhtmlIdTree(hrefRelativePath: textFile) {
+        result[textFile] = tree.ids
+      }
+    }
+    return result
   }
 
   func getMediaOverlays() async -> [FlutterMediaOverlay]? {
