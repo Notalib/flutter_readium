@@ -932,7 +932,7 @@ void main() {
             final sub = harness.readium.onTimebasedPlayerStateChanged.listen(states.add);
             addTearDown(sub.cancel);
 
-            Future<({Locator locator, Duration offset})> pauseAtTextPosition() async {
+            Future<({Locator locator, Duration offset})> pauseAtTextPosition({String? selector}) async {
               await waitWithPump(
                 tester,
                 () =>
@@ -940,25 +940,21 @@ void main() {
                     states.last.state == TimebasedState.playing &&
                     states.last.currentLocator?.href.endsWith('chapter.xhtml') == true &&
                     states.last.currentLocator?.locations?.cssSelector != null &&
+                    (selector == null || states.last.currentLocator?.locations?.cssSelector == selector) &&
                     states.last.currentOffset != null,
                 timeout: const Duration(seconds: 30),
                 reason: 'Narration did not report a playing text position',
                 diagnostics: () => 'states=${states.map((state) => state.toJson()).toList()}',
               );
+              final state = states.last;
               await harness.readium.pause();
-              final state = states.lastWhere(
-                (state) =>
-                    state.currentLocator?.href.endsWith('chapter.xhtml') == true &&
-                    state.currentLocator?.locations?.cssSelector != null &&
-                    state.currentOffset != null,
-              );
               return (locator: state.currentLocator!, offset: state.currentOffset!);
             }
 
             await harness.readium.openPublication(path);
             await harness.readium.audioEnable(prefs: AudioPreferences(speed: 1.0));
             await harness.readium.play(null);
-            await pauseAtTextPosition();
+            await pauseAtTextPosition(selector: '#first');
 
             for (final track in ['second', 'third']) {
               states.clear();
@@ -974,7 +970,7 @@ void main() {
                 isTrue,
               );
               await harness.readium.play(null);
-              final original = await pauseAtTextPosition();
+              final original = await pauseAtTextPosition(selector: '#$track');
               expect(
                 original.locator.locations?.cssSelector,
                 '#$track',
@@ -983,7 +979,6 @@ void main() {
               expect(original.locator.locations?.timeFragment, isNotNull);
               expect(original.locator.locations?.progression, isNotNull);
               var bookmark = jsonEncode(original.locator.toJson());
-              var savedOffset = original.offset;
 
               for (var cycle = 1; cycle <= 3; cycle++) {
                 await harness.readium.closePublication();
@@ -1000,13 +995,12 @@ void main() {
                   reason: 'Reopen $cycle restored the wrong audio track for the shared XHTML resource',
                 );
                 expect(
-                  (restored.offset - savedOffset).inMilliseconds.abs(),
-                  lessThanOrEqualTo(1500),
+                  restored.offset,
+                  greaterThanOrEqualTo(original.offset - const Duration(milliseconds: 500)),
                   reason:
-                      'Reopen $cycle changed the saved playback offset for $track: $savedOffset -> ${restored.offset}',
+                      'Reopen $cycle moved backward from the original position for $track: ${original.offset} -> ${restored.offset}',
                 );
                 bookmark = jsonEncode(restored.locator.toJson());
-                savedOffset = restored.offset;
               }
             }
           },

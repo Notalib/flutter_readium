@@ -285,19 +285,10 @@ class SyncAudiobookNavigator(
 
         // A boundary cue can use the preceding audio file. Prefer a text anchor
         // only if it identifies one audio file; otherwise keep the normal lookup.
-        val textId = if (locator.mediaType.isHtml) locator.getTextId() else null
         val timeOffsetFromFragment = locator.locations.time
-        val anchoredItem =
-            textId?.let { id ->
-                mediaOverlays
-                    .flatMap { it?.items.orEmpty() }
-                    .filter { item ->
-                        item.textId == id && locator.href.isEquivalent(Url.invoke(item.textFile))
-                    }.distinctBy { it.audioFile }
-                    .singleOrNull()
-            }
+        val unambiguousItem = FlutterMediaOverlay.findUnambiguousItemFromTextId(mediaOverlays, locator)
         val mediaOverlay =
-            anchoredItem ?: mediaOverlays.firstNotNullOfOrNull { mo ->
+            unambiguousItem ?: mediaOverlays.firstNotNullOfOrNull { mo ->
                 mo?.findItemFromLocator(locator, allowResourceFallback = crossResource)
             }
 
@@ -331,7 +322,7 @@ class SyncAudiobookNavigator(
 
         // Preserve the saved audio time when its text anchor identifies the track.
         val timeOffset =
-            if (anchoredItem != null && timeOffsetFromFragment != null) {
+            if (unambiguousItem != null && timeOffsetFromFragment != null) {
                 timeOffsetFromFragment
             } else {
                 timeOffsetFromProgression ?: timeOffsetFromFragment ?: Duration.ZERO

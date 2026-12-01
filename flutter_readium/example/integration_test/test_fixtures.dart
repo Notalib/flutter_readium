@@ -79,7 +79,6 @@ abstract final class FixtureKeys {
     overlayWebpub,
     tocSectionChild,
     adrSyncOwnership,
-    multiAudioResume,
     syntheticNewspaper,
     audiobook,
     divina,
