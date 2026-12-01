@@ -475,7 +475,7 @@ public class EPUBReaderView: NSObject, FlutterPlatformView, ReadiumReaderView, E
           resultLocator.locations.otherLocations.merge(pageInfo.otherLocations, uniquingKeysWith: { lhs, rhs in lhs })
         }
         if let tocLink = try? await FlutterReadiumPlugin.instance?.currentTocLinkFromLocator(resultLocator) {
-          resultLocator.title = tocLink.title
+          resultLocator.title = tocLink.title ?? resultLocator.title
           resultLocator.locations.otherLocations["tocHref"] = .string(tocLink.href)
         }
         return resultLocator
