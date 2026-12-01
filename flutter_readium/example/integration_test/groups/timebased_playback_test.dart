@@ -49,6 +49,59 @@ void main() {
       }
     });
 
+    // Both fixtures narrate the page-3 break as the last cue of 38533-0003; page 4 starts in 38533-0005.
+    for (final fixture in [FixtureKeys.overlayWebpub, FixtureKeys.guidedNav]) {
+      testWidgets('narration locators carry the physical page ($fixture)', skip: kIsWeb, (tester) async {
+        final path = harness.fixturePath(fixture, reason: 'Fixture $fixture missing from asset bundle');
+        await harness.readium.openPublication(path);
+        final states = <ReadiumTimebasedState>[];
+        final sub = harness.readium.onTimebasedPlayerStateChanged.listen(states.add);
+        addTearDown(sub.cancel);
+        await harness.readium
+            .audioEnable(prefs: AudioPreferences(speed: 1.0))
+            .timeout(
+              const Duration(seconds: 30),
+              onTimeout: () => fail('audioEnable did not complete within 30 seconds'),
+            );
+
+        Future<String?> pageAt(final String href, final String id) async {
+          states.clear();
+          final navigated = await harness.readium.goToLocator(
+            Locator(
+              href: href,
+              type: 'application/xhtml+xml',
+              locations: Locations(cssSelector: '#$id'),
+            ),
+          );
+          expect(navigated, isTrue, reason: 'goToLocator should find the cue $href#$id');
+          // goToLocator first publishes the requested locator; wait for the player's own, which has a time fragment.
+          bool atCue(final ReadiumTimebasedState state) =>
+              state.currentLocator?.locations?.cssSelector == '#$id' &&
+              state.currentLocator?.locations?.timeFragment != null;
+          await waitWithPump(
+            tester,
+            () => states.any(atCue),
+            timeout: const Duration(seconds: 30),
+            reason: 'No timebased state reached $href#$id',
+            diagnostics: () => 'states=${states.map((s) => s.currentLocator?.locations).toList()}',
+          );
+          return states.lastWhere(atCue).currentLocator?.locations?.physicalPage;
+        }
+
+        expect(
+          await pageAt('38533-0003-generic.xhtml', 'uwlh00022'),
+          isNull,
+          reason: 'No page break precedes this cue',
+        );
+        expect(await pageAt('38533-0003-generic.xhtml', 'uwlh00025'), '3', reason: 'The page-3 break sets the page');
+        expect(
+          await pageAt('38533-0004-generic.xhtml', 'uwlh00026'),
+          '3',
+          reason: 'The page carries into the next resource',
+        );
+      });
+    }
+
     testWidgets(
       'ToC section navigates to its first narrated child',
       (tester) async {
