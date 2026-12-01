@@ -166,6 +166,17 @@ function rewriteAsPageLabel(
  * kotlin-toolkit's HtmlResourceContentIterator does. Reads the parent's private index and list.
  */
 export class ProgressionHTMLResourceContentIterator extends HTMLResourceContentIterator {
+  // Upstream reads `elements.at(index)`, which wraps index -1 to the resource's last element.
+  // Stop at the first one instead, so the publication iterator moves to the previous resource.
+  async hasPrevious(): Promise<boolean> {
+    const internals = this._internals();
+    if (internals.currentElement?.delta !== -1) {
+      const recipes = await internals.elements();
+      if ((internals.currentIndex ?? recipes.startIndex) - 1 < 0) return false;
+    }
+    return super.hasPrevious();
+  }
+
   next(): ContentElement {
     return this._withProgression(super.next());
   }
@@ -174,11 +185,17 @@ export class ProgressionHTMLResourceContentIterator extends HTMLResourceContentI
     return this._withProgression(super.previous());
   }
 
-  private _withProgression(element: ContentElement): ContentElement {
-    const internals = this as unknown as {
+  private _internals() {
+    return this as unknown as {
       currentIndex: number | null;
+      currentElement: { delta: number } | null;
       parsedElementRecipes: { elements: unknown[] } | null;
+      elements(): Promise<{ elements: unknown[]; startIndex: number }>;
     };
+  }
+
+  private _withProgression(element: ContentElement): ContentElement {
+    const internals = this._internals();
     const index = internals.currentIndex;
     const count = internals.parsedElementRecipes?.elements.length ?? 0;
     if (!(element instanceof TextElement) || index == null || count === 0) return element;

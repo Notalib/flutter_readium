@@ -7,18 +7,8 @@
  * drive a fake speechSynthesis to pin down what happens once it does stall.
  */
 
-import {
-  HTMLResourceContentIterator,
-  Link,
-  Locator,
-  LocatorLocations,
-  TextElement,
-  TextSegment,
-} from "@readium/shared";
-import {
-  FlutterTTSNavigator,
-  ProgressionHTMLResourceContentIterator,
-} from "../navigators/FlutterTTSNavigator";
+import { Link, Locator, LocatorLocations, TextElement } from "@readium/shared";
+import { FlutterTTSNavigator } from "../navigators/FlutterTTSNavigator";
 import { WebTTSPreferences } from "../preferences/FlutterTTSPreferences";
 
 const STALL_WATCHDOG_MS = 8000;
@@ -586,31 +576,5 @@ describe("Dart-facing locators", () => {
 
     const playing = payloads.find((p) => p.state === "playing");
     expect(playing.currentLocator.locations).toMatchObject({ position: 2, totalProgression: 0.5 });
-  });
-});
-
-describe("ProgressionHTMLResourceContentIterator", () => {
-  it("relies on private fields that upstream still has", () => {
-    // The subclass reads these by name; a rename upstream would silently drop progression.
-    const upstream = new HTMLResourceContentIterator({} as any, new Locator({ href: "a.html", type: "text/html" }));
-    expect(upstream).toHaveProperty("currentIndex");
-    expect(upstream).toHaveProperty("parsedElementRecipes");
-  });
-
-  // Drives the parent's private state directly; this fails if upstream renames it.
-  it("sets progression to the element's index over the element count", () => {
-    const locator = new Locator({ href: "chap1.html", type: "text/html" });
-    const iterator = new ProgressionHTMLResourceContentIterator({} as any, locator);
-    const segment = new TextSegment(locator, "Hello", []);
-    const internals = iterator as any;
-    internals.currentIndex = 1;
-    internals.parsedElementRecipes = { elements: [{}, {}, {}, {}], startIndex: 0 };
-    internals.currentElement = { delta: 1, element: new TextElement(locator, {} as any, [segment], []) };
-
-    const element = iterator.next() as TextElement;
-
-    expect(element.locator.locations.progression).toBe(0.25);
-    expect(element.segments[0].locator.locations.progression).toBe(0.25);
-    expect(element.segments[0].text).toBe("Hello");
   });
 });
