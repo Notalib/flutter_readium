@@ -520,16 +520,17 @@ describe("Dart-facing locators", () => {
     return new Locator({ href, type: "text/html", locations: new LocatorLocations({ position: n }) });
   }
 
-  it("carry position, totalProgression and tocHref while playing", () => {
+  it("carry position, totalProgression, tocHref and the ToC title while playing", () => {
     const nav = makeNavigator({
       positions: [position("chap1.html", 1), position("chap2.html", 2), position("chap2.html", 3), position("chap3.html", 4)],
-      toc: [new Link({ href: "chap2.html#start" })],
+      toc: [new Link({ href: "chap2.html#start", title: "Chapter 2" })],
     });
     speakElement(nav, makeElement("Hello", "chap2.html"));
     realUtterances()[0].onstart!();
 
     const playing = payloads.find((p) => p.state === "playing");
     expect(playing.currentLocator.href).toBe("chap2.html");
+    expect(playing.currentLocator.title).toBe("Chapter 2");
     expect(playing.currentLocator.locations).toMatchObject({
       position: 2,
       totalProgression: 0.25,

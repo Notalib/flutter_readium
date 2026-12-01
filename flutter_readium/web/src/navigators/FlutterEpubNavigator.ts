@@ -34,7 +34,7 @@ import {
 import { tryBuildImageTapPayload } from "../utils/ImageTapDetector";
 import {
   enrichWithTotalProgression,
-  enrichWithTocHref,
+  enrichWithToc,
   flattenToc,
   readingOrderPositions,
 } from "./locatorEnrich";
@@ -156,7 +156,7 @@ export class FlutterEpubNavigator {
       positionChanged: (_locator: Locator): void => {
         selectionHooks?.onViewChanged();
         emitTextLocatorDebounced(
-          enrichWithTocHref(
+          enrichWithToc(
             enrichWithTotalProgression(_locator, positions),
             flatTocItems
           )

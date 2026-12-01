@@ -75,42 +75,27 @@ export function flattenToc(items: Link[]): Link[] {
 }
 
 /**
- * Adds `tocHref` to `locator.locations.otherLocations` so the Dart-side
- * `Locator.locations.tocHref` getter returns the current chapter's TOC href.
- *
- * Matches by resource href (strips any `#fragment`). If the publication's TOC
- * has multiple entries pointing into the same resource, the first one wins.
+ * Adds the current chapter from the ToC, as iOS and Android do. Matches by resource href; when
+ * the ToC has several entries in the same resource, the first one wins.
  */
-export function enrichWithTocHref(locator: Locator, flatTocItems: Link[]): Locator {
-  if (flatTocItems.length === 0) return locator;
-  const tocHref = findCurrentTocHref(locator.href, flatTocItems);
-  if (!tocHref) return locator;
-  const existing = locator.locations?.otherLocations ?? new Map<string, any>();
-  if (existing.get("tocHref") === tocHref) return locator;
-  const merged = new Map(existing);
-  merged.set("tocHref", tocHref);
-  return new Locator({
-    href: locator.href,
-    type: locator.type,
-    title: locator.title,
-    text: locator.text,
-    locations: new LocatorLocations({
-      fragments: locator.locations?.fragments,
-      progression: locator.locations?.progression,
-      position: locator.locations?.position,
-      totalProgression: locator.locations?.totalProgression,
-      otherLocations: merged,
-    }),
-  });
+export function enrichWithToc(locator: Locator, flatTocItems: Link[]): Locator {
+  const targetPath = stripFragment(locator.href);
+  return withTocLink(locator, flatTocItems.find((l) => stripFragment(l.href) === targetPath));
 }
 
-function findCurrentTocHref(
-  resourceHref: string,
-  flatTocItems: Link[]
-): string | undefined {
-  const targetPath = stripFragment(resourceHref);
-  const match = flatTocItems.find((l) => stripFragment(l.href) === targetPath);
-  return match?.href;
+/**
+ * Sets `tocHref`, which the Dart `Locator.locations.tocHref` getter reads, and the entry's
+ * `title` from a ToC entry. Keeps the locator's own title when the entry has none.
+ */
+export function withTocLink(locator: Locator, link: Link | undefined): Locator {
+  if (!link) return locator;
+  const otherLocations = new Map(locator.locations?.otherLocations ?? []);
+  otherLocations.set("tocHref", link.href);
+  return new Locator({
+    ...locator,
+    title: link.title ?? locator.title,
+    locations: new LocatorLocations({ ...locator.locations, otherLocations }),
+  });
 }
 
 function stripFragment(href: string): string {

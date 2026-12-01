@@ -39,7 +39,7 @@ import { pickDefaultVoice, voicesLoaded } from "./defaultVoice";
 import { withQueryableCssSelector } from "./firstVisibleLocator";
 import {
   enrichWithPosition,
-  enrichWithTocHref,
+  enrichWithToc,
   enrichWithTotalProgression,
   flattenToc,
   readingOrderPositions,
@@ -596,13 +596,12 @@ export class FlutterTTSNavigator {
   }
 
   /**
-   * Adds what iOS and Android TTS locators carry and upstream's content
-   * iterator leaves out: apps need `tocHref` for chapter skip and `position`
-   * to track the reading position.
+   * Adds what iOS and Android TTS locators carry and upstream's content iterator leaves out:
+   * the ToC chapter (`tocHref` and `title`) and `position` to track the reading position.
    */
   private _forDart(locator: Locator): Locator {
     const withPosition = enrichWithPosition(
-      enrichWithTocHref(locator, this._flatToc),
+      enrichWithToc(locator, this._flatToc),
       this._positions
     );
     return enrichWithTotalProgression(withPosition, this._positions);

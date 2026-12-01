@@ -7,8 +7,8 @@
  * position stands in: (position - 1 + progression) / totalPositions.
  */
 
-import { Locator, LocatorLocations } from "@readium/shared";
-import { enrichWithPosition, enrichWithTotalProgression } from "../navigators/locatorEnrich";
+import { Link, Locator, LocatorLocations } from "@readium/shared";
+import { enrichWithPosition, enrichWithToc, enrichWithTotalProgression } from "../navigators/locatorEnrich";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -214,5 +214,38 @@ describe("enrichWithPosition", () => {
   it("returns the locator unchanged when its resource has no position", () => {
     const loc = makeLocator({ href: "missing.xhtml" });
     expect(enrichWithPosition(loc, positions)).toBe(loc);
+  });
+});
+
+describe("enrichWithToc", () => {
+  const toc = [
+    new Link({ href: "chap1.xhtml", title: "One" }),
+    new Link({ href: "chap2.xhtml#a", title: "Two A" }),
+    new Link({ href: "chap2.xhtml#b", title: "Two B" }),
+    new Link({ href: "chap3.xhtml" }),
+  ];
+
+  it("sets tocHref and the ToC title, replacing the locator's own title", () => {
+    const loc = new Locator({ href: "chap1.xhtml", type: "text/html", title: "From positions" });
+    const result = enrichWithToc(loc, toc);
+    expect(result.title).toBe("One");
+    expect(result.locations.otherLocations?.get("tocHref")).toBe("chap1.xhtml");
+  });
+
+  it("takes the first entry in the resource", () => {
+    const result = enrichWithToc(makeLocator({ href: "chap2.xhtml#x", position: 2 }), toc);
+    expect(result.title).toBe("Two A");
+    expect(result.locations.otherLocations?.get("tocHref")).toBe("chap2.xhtml#a");
+    expect(result.locations.position).toBe(2);
+  });
+
+  it("keeps the locator's title when the entry has none", () => {
+    const loc = new Locator({ href: "chap3.xhtml", type: "text/html", title: "Own" });
+    expect(enrichWithToc(loc, toc).title).toBe("Own");
+  });
+
+  it("returns the locator unchanged for a resource outside the ToC", () => {
+    const loc = makeLocator({ href: "notes.xhtml" });
+    expect(enrichWithToc(loc, toc)).toBe(loc);
   });
 });
