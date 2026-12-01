@@ -163,17 +163,12 @@ extension Publication {
     return overlays.withPhysicalPages(pageList, documentIds: documentIds)
   }
 
-  /// Element ids in document order for every narrated text file that holds a `pageList` entry,
-  /// keyed by `FlutterMediaOverlayItem.textFile`. Files without page breaks are not read.
+  /// Element ids in document order for every narrated text file that holds a page break without a
+  /// narration cue, keyed by `FlutterMediaOverlayItem.textFile`. Other files are not read, since
+  /// the cued page breaks already give the page.
   private func pageBreakDocumentIds(_ overlays: [FlutterMediaOverlay]) async -> [String: [String]] {
-    let pageFiles = Set(pageList.compactMap { link in
-      link.href.split(separator: "#", maxSplits: 1).first.map { [FlutterMediaOverlay].normalizedPath(String($0)) }
-    })
-    if pageFiles.isEmpty { return [:] }
-
     var result: [String: [String]] = [:]
-    for textFile in Set(overlays.flatMap(\.items).map(\.textFile)).sorted()
-    where pageFiles.contains([FlutterMediaOverlay].normalizedPath(textFile)) {
+    for textFile in overlays.textFilesWithUncuedPageBreaks(pageList) {
       if let tree = await xhtmlIdTree(hrefRelativePath: textFile) {
         result[textFile] = tree.ids
       }

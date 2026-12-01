@@ -589,20 +589,16 @@ suspend fun Publication.makeSyncAudiobook(): Pair<Publication, List<FlutterMedia
 }
 
 /**
- * Element ids in document order for every narrated text file that holds a [pageList] entry,
- * keyed by [FlutterMediaOverlayItem.textFile]. Files without page breaks are not read.
+ * Element ids in document order for every narrated text file that holds a page break without a
+ * narration cue, keyed by [FlutterMediaOverlayItem.textFile]. Other files are not read, since
+ * the cued page breaks already give the page.
  */
 private suspend fun Publication.pageBreakDocumentIds(overlays: List<FlutterMediaOverlay?>): Map<String, List<String>> {
-    val pageFiles = pageList.map { it.href.resolve().cleanHref() }
-    if (pageFiles.isEmpty()) return emptyMap()
-
     val textFiles =
         overlays
-            .flatMap { it?.items.orEmpty() }
-            .map { it.textFile }
-            .distinct()
+            .textFilesWithUncuedPageBreaks(pageList)
             .mapNotNull { textFile -> Url.invoke(textFile)?.let { textFile to it } }
-            .filter { (_, url) -> pageFiles.any { it.isEquivalent(url) } }
+    if (textFiles.isEmpty()) return emptyMap()
 
     return coroutineScope {
         val gate = Semaphore(permits = mediaOverlayFetchConcurrency)
@@ -614,6 +610,27 @@ private suspend fun Publication.pageBreakDocumentIds(overlays: List<FlutterMedia
             }.awaitAll()
             .filterNotNull()
             .toMap()
+    }
+}
+
+/**
+ * The narrated text files holding a labelled [pageList] entry that no narration item points at.
+ */
+fun List<FlutterMediaOverlay?>.textFilesWithUncuedPageBreaks(pageList: List<Link>): List<String> {
+    val pageBreaks =
+        pageList.mapNotNull { link ->
+            val url = link.href.resolve()
+            val id = url.fragment?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            if (link.title.isNullOrEmpty()) return@mapNotNull null
+            url.removeFragment() to id
+        }
+    if (pageBreaks.isEmpty()) return emptyList()
+
+    val cuedIdsByFile =
+        flatMap { it?.items.orEmpty() }.groupBy({ it.textFile }, { it.textId }).mapValues { it.value.toSet() }
+    return cuedIdsByFile.mapNotNull { (textFile, cuedIds) ->
+        val url = Url.invoke(textFile) ?: return@mapNotNull null
+        textFile.takeIf { pageBreaks.any { (file, id) -> file.isEquivalent(url) && id !in cuedIds } }
     }
 }
 

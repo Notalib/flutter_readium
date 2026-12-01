@@ -48,6 +48,35 @@ internal class PhysicalPageTest {
             .withPhysicalPages(pageList, documentIds)
             .flatMap { it!!.items.map { item -> item.physicalPage } }
 
+    private fun filesToRead(vararg overlays: List<String>): List<String> =
+        overlays
+            .map { texts -> FlutterMediaOverlay(texts.map(::item)) }
+            .textFilesWithUncuedPageBreaks(pageList)
+
+    @Test
+    fun `files whose page breaks all have narration cues are not read`() {
+        assertEquals(
+            emptyList<String>(),
+            filesToRead(listOf("EPUB/one.xhtml#p21", "EPUB/one.xhtml#a"), listOf("EPUB/two.xhtml#p22")),
+        )
+    }
+
+    @Test
+    fun `only files with an uncued page break are read`() {
+        assertEquals(
+            listOf("EPUB/two.xhtml"),
+            filesToRead(listOf("EPUB/one.xhtml#p21", "EPUB/one.xhtml#a"), listOf("EPUB/two.xhtml#b")),
+        )
+    }
+
+    @Test
+    fun `a page break without label does not make a file worth reading`() {
+        assertEquals(
+            emptyList<String>(),
+            filesToRead(listOf("EPUB/two.xhtml#p22", "EPUB/two.xhtml#b")),
+        )
+    }
+
     @Test
     fun `a page break without a narration cue applies to the text after it`() {
         assertEquals(

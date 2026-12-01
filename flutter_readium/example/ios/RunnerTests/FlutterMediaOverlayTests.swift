@@ -485,6 +485,20 @@ final class PhysicalPageTests: XCTestCase {
       .map(\.physicalPage)
   }
 
+  private func filesToRead(_ overlays: [String]...) -> [String] {
+    overlays
+      .map { texts in makeOverlay(texts.map { makeItem(audio: "a.mp3#t=0,1", text: $0) }) }
+      .textFilesWithUncuedPageBreaks(pageList + [Link(href: "two.xhtml#no-label")])
+  }
+
+  func testFilesWhosePageBreaksAllHaveNarrationCuesAreNotRead() {
+    XCTAssertEqual(filesToRead(["one.xhtml#p21", "one.xhtml#a"], ["two.xhtml#p22"]), [])
+  }
+
+  func testOnlyFilesWithAnUncuedPageBreakAreRead() {
+    XCTAssertEqual(filesToRead(["one.xhtml#p21", "one.xhtml#a"], ["two.xhtml#b"]), ["two.xhtml"])
+  }
+
   func testNarratedPageBreakAdvancesThePageWithoutDocumentIds() {
     XCTAssertEqual(pages([:], ["one.xhtml#a", "one.xhtml#p21", "one.xhtml#b"]), [nil, "21", "21"])
   }

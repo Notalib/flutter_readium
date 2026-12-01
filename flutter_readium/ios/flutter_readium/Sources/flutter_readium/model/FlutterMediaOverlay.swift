@@ -380,6 +380,26 @@ extension Array where Element == FlutterMediaOverlay {
     }
   }
 
+  /// The narrated text files holding a labelled `pageList` entry that no narration item points at.
+  func textFilesWithUncuedPageBreaks(_ pageList: [Link]) -> [String] {
+    var uncued: [String: Set<String>] = [:]
+    for link in pageList {
+      let parts = link.href.split(separator: "#", maxSplits: 1).map(String.init)
+      guard parts.count == 2, !parts[1].isEmpty, let title = link.title, !title.isEmpty else { continue }
+      uncued[Self.normalizedPath(parts[0]), default: []].insert(parts[1])
+    }
+    if uncued.isEmpty { return [] }
+
+    var cuedIdsByFile: [String: Set<String>] = [:]
+    for item in flatMap(\.items) {
+      cuedIdsByFile[item.textFile, default: []].insert(item.textId)
+    }
+    return cuedIdsByFile.keys.sorted().filter { textFile in
+      guard let pageIds = uncued[Self.normalizedPath(textFile)] else { return false }
+      return !pageIds.isSubset(of: cuedIdsByFile[textFile] ?? [])
+    }
+  }
+
   static func normalizedPath(_ path: String) -> String {
     path.hasPrefix("/") ? String(path.dropFirst()) : path
   }
