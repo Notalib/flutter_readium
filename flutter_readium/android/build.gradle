@@ -43,12 +43,6 @@ android {
     targetCompatibility JavaVersion.VERSION_18
   }
 
-  kotlin {
-    compilerOptions {
-      jvmTarget = JvmTarget.JVM_18
-    }
-  }
-
   compileSdkVersion 37
 
   sourceSets {
@@ -83,6 +77,12 @@ android {
   }
 }
 
+kotlin {
+  compilerOptions {
+    jvmTarget = JvmTarget.JVM_18
+  }
+}
+
 dependencies {
   implementation 'androidx.fragment:fragment-ktx:1.8.9'
 
@@ -91,6 +91,8 @@ dependencies {
   implementation "org.readium.kotlin-toolkit:readium-streamer:$readium_version"
   implementation "org.readium.kotlin-toolkit:readium-opds:$readium_version"
   implementation "org.readium.kotlin-toolkit:readium-navigator:$readium_version"
+  // PhotoView (bundled in readium-navigator) extends AppCompatImageView; readium-navigator provides appcompat at runtime.
+  compileOnly 'androidx.appcompat:appcompat:1.8.0'
   implementation "org.readium.kotlin-toolkit:readium-navigator-media-common:$readium_version"
   implementation "org.readium.kotlin-toolkit:readium-navigator-media-tts:$readium_version"
   implementation "org.readium.kotlin-toolkit:readium-navigator-media-audio:$readium_version"

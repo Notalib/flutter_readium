@@ -24,6 +24,8 @@ export interface ReadiumErrorEventData {
   attempt?: number;
   maxAttempts?: number;
   httpStatus?: number;
+  /** Why a track is broken in the publication (`missing`, `empty`, `undecodable`), when proven. */
+  reason?: string;
 }
 
 export class ReadiumBridge {
@@ -54,6 +56,31 @@ export class ReadiumBridge {
    */
   emitTextSelected(selectionJson: string): void {
     window.onTextSelectedCallback?.(selectionJson);
+  }
+
+  /**
+   * Emit a decoration tap to Flutter. Mirrors Dart `DecorationInteractionEvent.fromJson`.
+   * `locator` must already be a `Locator.serialize()` result.
+   */
+  emitDecorationInteraction(interaction: {
+    decorationId: string;
+    group: string;
+    type: "tap";
+    locator: object;
+  }): void {
+    window.onDecorationInteractionCallback?.(JSON.stringify(interaction));
+  }
+
+  /**
+   * Emit a tap on a configured selection action to Flutter. Mirrors Dart
+   * `SelectionActionEvent.fromJson`. `locator` must already be a `Locator.serialize()` result.
+   */
+  emitSelectionAction(actionEvent: {
+    actionId: string;
+    locator: object;
+    selectedText: string;
+  }): void {
+    window.onSelectionActionCallback?.(JSON.stringify(actionEvent));
   }
 
   /**

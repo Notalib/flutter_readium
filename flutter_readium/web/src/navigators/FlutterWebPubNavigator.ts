@@ -3,9 +3,8 @@ import {
   ContextMenuEvent,
   FrameClickEvent,
 } from "@readium/navigator-html-injectables";
-import { KeyboardPeripheralEventData } from "@readium/navigator";
+import { KeyboardPeripheralEventData, VisualNavigatorViewport } from "@readium/navigator";
 import {
-  WebPubFrameManager,
   WebPubNavigator,
   WebPubNavigatorConfiguration,
   WebPubNavigatorListeners,
@@ -17,14 +16,16 @@ import {
   initializeWebPubPreferencesFromString,
 } from "../preferences/FlutterWebPubPreferences";
 import { ReadiumPublication } from "../utils/ReadiumExtensions";
-import { injectDecorationOverrides } from "../decorations/decorationFrameUtils";
+import { injectDecorationOverrides, navIframeWindows } from "../decorations/decorationFrameUtils";
 import { createLogger } from "../utils/ReadiumPluginLogger";
 import { FontFamilyDeclaration, injectFontFacesIntoWindow } from "../fonts/FontFamilyDeclarations";
 import { enrichWithTotalProgression } from "./locatorEnrich";
 import {
   scrollVisibleIframes,
   handleExternalLocator,
-  buildTextSelectionPayload,
+  buildSelectionLocator,
+  findSelectionFrame,
+  SelectionHooks,
 } from "./navigatorUtils";
 
 const log = createLogger("WebPubNav");
@@ -40,7 +41,8 @@ export class FlutterWebPubNavigator {
     initialPosition: Locator | undefined,
     preferencesJsonString: string,
     setNav: (nav: WebPubNavigator) => void,
-    fontFamilyDeclarations: FontFamilyDeclaration[] = []
+    fontFamilyDeclarations: FontFamilyDeclaration[] = [],
+    selectionHooks?: SelectionHooks
   ): Promise<void> {
     log.info("Initializing WebPubNavigator");
     const preferences = initializeWebPubPreferencesFromString(preferencesJsonString);
@@ -79,8 +81,7 @@ export class FlutterWebPubNavigator {
           scrollVisibleIframes(direction);
         }
       },
-      menu: (_show) => {},
-      goProgression: (_shiftKey) => {
+      goProgression: () => {
         nav.goForward(true, () => {});
       },
     });
@@ -88,16 +89,15 @@ export class FlutterWebPubNavigator {
     const listeners: WebPubNavigatorListeners = {
       scroll: function (_amount: number): void { },
       frameLoaded: function (_wnd: Window): void {
-        nav._cframes.forEach((frameManager: WebPubFrameManager | undefined) => {
-          if (frameManager) {
-            p.observe(frameManager.window);
-            injectDecorationOverrides(frameManager.window);
-            injectFontFacesIntoWindow(frameManager.window, fontFamilyDeclarations);
-          }
-        });
+        for (const frameWindow of navIframeWindows(nav)) {
+          p.observe(frameWindow);
+          injectDecorationOverrides(frameWindow);
+          injectFontFacesIntoWindow(frameWindow, fontFamilyDeclarations);
+        }
         p.observe(window);
       },
       positionChanged: (_locator: Locator): void => {
+        selectionHooks?.onViewChanged();
         emitTextLocatorDebounced(enrichWithTotalProgression(_locator, totalPositions));
       },
       tap: function (_e: FrameClickEvent): boolean {
@@ -117,11 +117,12 @@ export class FlutterWebPubNavigator {
       contentProtection: function (_type: string, _data: any): void { },
       peripheral: function (_data: KeyboardPeripheralEventData): void { },
       contextMenu: function (_data: ContextMenuEvent): void { },
-      textSelected: function (_selection: BasicTextSelection): void {
-        window.onTextSelectedCallback?.(
-          buildTextSelectionPayload(nav.currentLocator, _selection)
-        );
+      textSelected: function (selection: BasicTextSelection): void {
+        const frame = findSelectionFrame(nav, selection.targetFrameSrc);
+        const locator = buildSelectionLocator(nav.currentLocator, selection, frame?.window);
+        selectionHooks?.onTextSelected(selection, locator, frame);
       },
+      viewportChanged: function (_viewport: VisualNavigatorViewport): void { },
       timelineItemChanged: function (item: TimelineItem | undefined): void {
         log.debug("timelineItemChanged", item);
       }
@@ -140,11 +141,11 @@ export class FlutterWebPubNavigator {
       log.info("WebPubNavigator loaded");
     } catch (error) {
       log.error("Failed to load WebPubNavigator:", error);
+      p.destroy();
       throw error;
     }
 
+    p.attachTo(nav);
     setNav(nav);
-
-    p.observe(window);
   }
 }

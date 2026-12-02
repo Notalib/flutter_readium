@@ -3,14 +3,12 @@ import {
   ContextMenuEvent,
   FrameClickEvent,
 } from "@readium/navigator-html-injectables";
-import { KeyboardPeripheralEventData } from "@readium/navigator";
+import { KeyboardPeripheralEventData, VisualNavigatorViewport } from "@readium/navigator";
 import {
   EpubNavigator,
   EpubNavigatorListeners,
   EpubNavigatorConfiguration,
   WebPubNavigator,
-  FrameManager,
-  FXLFrameManager,
 } from "@readium/navigator";
 import { Locator, LocatorLocations, Link, TimelineItem } from "@readium/shared";
 import Peripherals from "../utils/Peripherals";
@@ -21,12 +19,16 @@ import {
 import { ReadiumPublication } from "../utils/ReadiumExtensions";
 import {
   injectDecorationOverrides,
+  navIframeWindows,
 } from "../decorations/decorationFrameUtils";
-import { injectFlutterReadiumHelperScripts } from "../utils/iframeInjection";
+import {
+  injectFlutterReadiumHelperScripts,
+  scrollingElementGuardRule,
+} from "../utils/iframeInjection";
 import { createLogger } from "../utils/ReadiumPluginLogger";
 import {
   FontFamilyDeclaration,
-  flutterAssetsUrl,
+  fontFaceUrls,
   injectFontFacesIntoWindow,
 } from "../fonts/FontFamilyDeclarations";
 import { tryBuildImageTapPayload } from "../utils/ImageTapDetector";
@@ -38,7 +40,9 @@ import {
 import {
   scrollVisibleIframes,
   handleExternalLocator,
-  buildTextSelectionPayload,
+  buildSelectionLocator,
+  findSelectionFrame,
+  SelectionHooks,
 } from "./navigatorUtils";
 
 const log = createLogger("EpubNav");
@@ -66,6 +70,7 @@ export class FlutterEpubNavigator {
     emitImageTapped?: (json: string) => void,
     onFrameLoaded?: (wnd: Window) => void,
     fontFamilyDeclarations: FontFamilyDeclaration[] = [],
+    selectionHooks?: SelectionHooks,
   ): Promise<FlutterEpubNavigator> {
     log.info("Initializing EpubNavigator");
     let positions = await publication.positionsFromManifest();
@@ -106,10 +111,10 @@ export class FlutterEpubNavigator {
     const configuration: EpubNavigatorConfiguration = {
       preferences,
       defaults,
-      // The frame CSP only allows the publication's origin, so injected @font-face rules need the app's asset directory.
+      // The frame CSP only allows the publication's origin, so each injected @font-face URL must be allowed explicitly.
       injectables: {
-        rules: [],
-        allowedDomains: fontFamilyDeclarations.length ? [flutterAssetsUrl(document.baseURI)] : [],
+        rules: [scrollingElementGuardRule()],
+        allowedDomains: fontFamilyDeclarations.length ? fontFaceUrls(fontFamilyDeclarations, document.baseURI) : [],
       },
     };
 
@@ -123,8 +128,7 @@ export class FlutterEpubNavigator {
           scrollVisibleIframes(direction);
         }
       },
-      menu: (_show) => {},
-      goProgression: (_shiftKey) => {
+      goProgression: () => {
         nav.goForward(true, () => {});
       },
     });
@@ -143,27 +147,24 @@ export class FlutterEpubNavigator {
     const listeners: EpubNavigatorListeners = {
       scroll: function (_amount: number): void { },
       frameLoaded: function (_wnd: Window): void {
-        nav._cframes.forEach(
-          (frameManager: FrameManager | FXLFrameManager | undefined) => {
-            if (frameManager) {
-              log.debug("Injecting helpers into FrameManager for:", frameManager.window.location.href);
-              p.observe(frameManager.window);
-              injectDecorationOverrides(frameManager.window);
-              const tocFragmentIds = flatTocItems
-                .map((l) => {
-                  const hash = l.href.indexOf("#");
-                  return hash !== -1 ? l.href.slice(hash + 1) : "";
-                })
-                .filter((id) => id.length > 0);
-              injectFlutterReadiumHelperScripts(frameManager.window, tocFragmentIds);
-              injectFontFacesIntoWindow(frameManager.window, fontFamilyDeclarations);
-              onFrameLoaded?.(frameManager.window);
-            }
-          }
-        );
+        for (const frameWindow of navIframeWindows(nav)) {
+          log.debug("Injecting helpers into frame:", frameWindow.location.href);
+          p.observe(frameWindow);
+          injectDecorationOverrides(frameWindow);
+          const tocFragmentIds = flatTocItems
+            .map((l) => {
+              const hash = l.href.indexOf("#");
+              return hash !== -1 ? l.href.slice(hash + 1) : "";
+            })
+            .filter((id) => id.length > 0);
+          injectFlutterReadiumHelperScripts(frameWindow, tocFragmentIds);
+          injectFontFacesIntoWindow(frameWindow, fontFamilyDeclarations);
+          onFrameLoaded?.(frameWindow);
+        }
         p.observe(window);
       },
       positionChanged: (_locator: Locator): void => {
+        selectionHooks?.onViewChanged();
         emitTextLocatorDebounced(
           enrichWithTocHref(
             enrichWithTotalProgression(_locator, totalPositions),
@@ -183,11 +184,12 @@ export class FlutterEpubNavigator {
       contentProtection: function (_type: string, _data: any): void { },
       peripheral: function (_data: KeyboardPeripheralEventData): void { },
       contextMenu: function (_data: ContextMenuEvent): void { },
-      textSelected: function (_selection: BasicTextSelection): void {
-        window.onTextSelectedCallback?.(
-          buildTextSelectionPayload(nav.currentLocator, _selection)
-        );
+      textSelected: function (selection: BasicTextSelection): void {
+        const frame = findSelectionFrame(nav, selection.targetFrameSrc);
+        const locator = buildSelectionLocator(nav.currentLocator, selection, frame?.window);
+        selectionHooks?.onTextSelected(selection, locator, frame);
       },
+      viewportChanged: function (_viewport: VisualNavigatorViewport): void { },
       timelineItemChanged: function (item: TimelineItem | undefined): void {
         log.debug("timelineItemChanged", item);
       }
@@ -233,13 +235,13 @@ export class FlutterEpubNavigator {
       log.info("EpubNavigator loaded");
     } catch (error) {
       log.error("Failed to load EpubNavigator:", error);
+      p.destroy();
       throw error;
     }
 
+    p.attachTo(nav);
     setNav(nav);
     setPositions?.(positions);
-
-    p.observe(window);
 
     return new FlutterEpubNavigator(positions);
   }
