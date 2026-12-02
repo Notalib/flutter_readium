@@ -73,7 +73,7 @@ Paths are shortened: Android paths are under `flutter_readium/android/src/main/k
 
 | Location | Marker | Class | Reason |
 |---|---|---|---|
-| `web/src/utils/Peripherals.ts:53` | skip key handling when typing in input/textarea | fix-now | Done in this branch (guard plus Jest test). |
+| `web/src/utils/Peripherals.ts:53` | skip key handling when typing in input/textarea | fix-now | Done upstream in #371 (also covers buttons and modifier keys). |
 | `web/src/preferences/FlutterEpubPreferences.ts:277` | are these the default preferences we want? | file-issue G4 | Product decision on defaults. |
 | `assets/_helper_scripts/src/FlutterReadiumTools.scss:21` | temporary fix for readium-css issue #129 | upstream | readium-css, not one of the three toolkits; check whether #129 is closed. |
 

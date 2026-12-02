@@ -1,3 +1,5 @@
+import type { IInjectableRule } from "@readium/navigator";
+
 /**
  * Dataset flag set on an iframe's documentElement once our helper scripts have
  * been injected, so repeated `frameLoaded` calls for the same frame are no-ops.
@@ -5,13 +7,19 @@
 const HELPER_INJECTED_FLAG = "flutterReadiumHelperInjected";
 
 /**
- * Flutter web asset paths for the prebuilt helper bundle. These are the same
- * files that native (iOS / Android) injects into the EPUB webview, so injecting
- * them here gives the web iframe the same capabilities (comic pan/zoom overlay,
- * flutterReadium tools, responsive tables, etc.).
+ * URLs of the prebuilt helper bundle. These are the same files that native
+ * (iOS / Android) injects into the EPUB webview, so injecting them here gives
+ * the web iframe the same capabilities (comic pan/zoom overlay, flutterReadium
+ * tools, responsive tables, etc.).
  */
-const HELPER_JS_ASSET = "assets/packages/flutter_readium/assets/helpers/flutterReadiumTools.js";
-const HELPER_CSS_ASSET = "assets/packages/flutter_readium/assets/helpers/flutterReadiumTools.css";
+let helperJsUrl = "assets/packages/flutter_readium/assets/helpers/flutterReadiumTools.js";
+let helperCssUrl = "assets/packages/flutter_readium/assets/helpers/flutterReadiumTools.css";
+
+/** Dart passes the served URLs, which carry a content hash under `--web-content-hash`. */
+export function setHelperAssetUrls(jsUrl: string, cssUrl: string): void {
+  helperJsUrl = jsUrl;
+  helperCssUrl = cssUrl;
+}
 
 // Cache the fetched text so subsequent iframes (on the same page or after a
 // chapter navigation) don't hit the network again.
@@ -21,13 +29,13 @@ let _cachedHelperCss: string | null = null;
 async function _fetchHelperAssets(): Promise<{ js: string; css: string } | null> {
   try {
     if (_cachedHelperJs === null) {
-      const res = await fetch(HELPER_JS_ASSET);
-      if (!res.ok) throw new Error(`HTTP ${res.status} for ${HELPER_JS_ASSET}`);
+      const res = await fetch(helperJsUrl);
+      if (!res.ok) throw new Error(`HTTP ${res.status} for ${helperJsUrl}`);
       _cachedHelperJs = await res.text();
     }
     if (_cachedHelperCss === null) {
-      const res = await fetch(HELPER_CSS_ASSET);
-      if (!res.ok) throw new Error(`HTTP ${res.status} for ${HELPER_CSS_ASSET}`);
+      const res = await fetch(helperCssUrl);
+      if (!res.ok) throw new Error(`HTTP ${res.status} for ${helperCssUrl}`);
       _cachedHelperCss = await res.text();
     }
     return { js: _cachedHelperJs, css: _cachedHelperCss };
@@ -48,6 +56,34 @@ export function injectMOBreakCSSIntoWindow(wnd: Window): void {
   style.id = "flutter-readium-mo-breaks";
   style.textContent = "p { break-inside: avoid !important }";
   doc.head.appendChild(style);
+}
+
+/**
+ * Readium reads `document.scrollingElement` without a null check, and Safari returns null in a
+ * quirks-mode frame. Prepended so it runs in every frame before Readium's modules attach.
+ */
+const SCROLLING_ELEMENT_GUARD = `(function () {
+  try {
+    var nativeGet = Object.getOwnPropertyDescriptor(Document.prototype, "scrollingElement").get;
+    Object.defineProperty(document, "scrollingElement", {
+      configurable: true,
+      get: function () {
+        return nativeGet.call(document) || document.body || document.documentElement;
+      },
+    });
+  } catch (_) {}
+})();`;
+
+export function scrollingElementGuardRule(): IInjectableRule {
+  return {
+    resources: [/.*/],
+    prepend: [{
+      id: "flutter-readium-scrolling-element-guard",
+      as: "script",
+      target: "head",
+      blob: new Blob([SCROLLING_ELEMENT_GUARD], { type: "text/javascript" }),
+    }],
+  };
 }
 
 /**
@@ -79,35 +115,13 @@ export async function injectFlutterReadiumHelperScripts(
   const assets = await _fetchHelperAssets();
   if (!assets) return;
 
-  // 1. Bootstrap: OS flags + TOC ids + null-guard for document.scrollingElement.
-  //
-  // The Readium ColumnSnapper calls `document.scrollingElement.scrollWidth`
-  // unconditionally from a ResizeObserver and MutationObserver. In quirks-mode
-  // documents (common in FXL/comic EPUBs), Chrome returns null from
-  // `document.scrollingElement` whenever <body> is "potentially scrollable" (i.e.
-  // has overflow:auto/scroll). Readium CSS injects those overflow values AFTER our
-  // injection, so a conditional guard checked at injection time doesn't help —
-  // the getter turns null later and the ResizeObserver fires into a crash.
-  //
-  // Fix: unconditionally shadow the prototype getter on this document instance
-  // so it always returns <body> or <documentElement> instead of null. This is safe
-  // for both quirks-mode (returns body, the intended scroll root) and standards-mode
-  // (documentElement is the correct scroll root either way).
+  // 1. Bootstrap: OS flags + TOC ids. The scrollingElement guard is not here:
+  // see `scrollingElementGuardRule`.
   const bootstrap = doc.createElement("script");
   bootstrap.textContent = [
     "const isAndroid = false;",
     "const isIos = false;",
     `window.readiumTocIDs = ${JSON.stringify(tocIds)};`,
-    // Unconditional patch: shadow the scrollingElement getter on this document
-    // instance so it never returns null (see comment above).
-    "(function() {",
-    "  try {",
-    "    Object.defineProperty(document, 'scrollingElement', {",
-    "      get: function() { return document.body || document.documentElement; },",
-    "      configurable: true",
-    "    });",
-    "  } catch (_) {}",
-    "})();",
   ].join("\n");
   doc.head.appendChild(bootstrap);
 

@@ -25,7 +25,6 @@ check dart    required
 check flutter required
 check node    required
 check npm     required
-[ "$(uname)" = "Darwin" ] && check pod optional
 check uvx     optional  # bin/changelog (towncrier)
 
 # The @readium ts-toolkit packages declare engines.node >=24.
@@ -36,9 +35,10 @@ fi
 
 if [ "$status" -ne 0 ]; then
   echo
-  echo "Missing or outdated required tool. Put it on your PATH, or install fvm to use the"
-  echo ".fvmrc-pinned Flutter/Dart. bin/_common.sh prepends the usual locations"
-  echo "(/opt/homebrew/bin, /usr/local/bin, ~/.pub-cache/bin, nvm node)."
+  echo "Missing or outdated required tool. Put it on your PATH, or run 'fvm install' to get"
+  echo "the pinned Flutter/Dart. bin/_common.sh prepends the usual locations"
+  echo "(/opt/homebrew/bin, /usr/local/bin, ~/.pub-cache/bin, nvm node) and uses the fvm"
+  echo "SDK for the version in .flutter-version when the flutter on PATH is another version."
 fi
 
 echo
@@ -47,6 +47,21 @@ if "$REPO_ROOT/bin/check_native_helpers"; then
   echo "  ✓ Generated JavaScript and CSS are present"
 else
   status=1
+fi
+
+# Xcode's git starts an fsmonitor daemon during SwiftPM resolution that keeps
+# SwiftPM's pipes open, so iOS builds hang forever at 0% CPU.
+if [ "$(uname)" = Darwin ]; then
+  echo
+  echo "Git config"
+  if [ "$(git -C "$REPO_ROOT" config --type=bool core.fsmonitor 2>/dev/null)" = true ]; then
+    echo "  ✗ core.fsmonitor=true hangs iOS builds in package resolution"
+    echo "    Unset it where 'git config --show-origin core.fsmonitor' says it is set."
+    echo "    See docs/troubleshooting.md#ios-build-hangs-at-package-resolution-git-fsmonitor"
+    status=1
+  else
+    echo "  ✓ core.fsmonitor daemon is off"
+  fi
 fi
 
 exit "$status"

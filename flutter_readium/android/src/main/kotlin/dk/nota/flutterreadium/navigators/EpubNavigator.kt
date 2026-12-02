@@ -3,14 +3,15 @@ package dk.nota.flutterreadium.navigators
 import android.os.Bundle
 import android.view.ViewGroup
 import androidx.fragment.app.FragmentManager
-import androidx.fragment.app.commitNow
 import dk.nota.flutterreadium.FlutterEpubPreferences
 import dk.nota.flutterreadium.PluginLog
 import dk.nota.flutterreadium.ReaderFontFamily
 import dk.nota.flutterreadium.ReadiumReader
 import dk.nota.flutterreadium.ReadiumReaderWidget.Companion.NAVIGATOR_FRAGMENT_TAG
+import dk.nota.flutterreadium.addNavigatorFragment
 import dk.nota.flutterreadium.fragments.EpubReaderFragment
 import dk.nota.flutterreadium.models.EpubReaderViewModel
+import dk.nota.flutterreadium.removeFromParentFragmentManager
 import dk.nota.flutterreadium.throttleLatest
 import dk.nota.flutterreadium.withMainContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -178,9 +179,7 @@ class EpubNavigator :
     ) {
         val navigator = epubNavigator ?: return
         launch {
-            fragmentManager.commitNow {
-                add(viewGroup, navigator, NAVIGATOR_FRAGMENT_TAG)
-            }
+            fragmentManager.addNavigatorFragment(viewGroup, navigator, NAVIGATOR_FRAGMENT_TAG)
         }
     }
 
@@ -322,7 +321,7 @@ class EpubNavigator :
         notifyIsReady()
 
         launch {
-            currentDecorations.forEach { (group, decorations) ->
+            forEachCurrentGroup(currentDecorations) { group, decorations ->
                 epubNavigator?.applyDecorations(
                     decorations = decorations,
                     group = group,
@@ -351,21 +350,9 @@ class EpubNavigator :
     ) {
         visualListener.onPageChanged(pageIndex, totalPages, locator)
 
+        // No decoration clear on href change: the toolkit scopes decorations per resource href,
+        // and a clear racing with the re-apply in onPageLoaded wipes the new page's highlights.
         launch {
-            if (currentVisualLocator?.href != locator.href) {
-                // Since the visual href changed, we clear old decorations.
-                // This should remove stale decorations from the old file when switching back
-                // and forth between the files.
-                epubNavigator?.let { navigator ->
-                    currentDecorations.keys.forEach { group ->
-                        navigator.applyDecorations(
-                            listOf(),
-                            group,
-                        )
-                    }
-                }
-            }
-
             currentVisualLocator = locator
         }
     }
@@ -394,7 +381,7 @@ class EpubNavigator :
 
         launch {
             epubNavigator?.let { fragment ->
-                fragment.parentFragmentManager.commitNow { remove(fragment) }
+                fragment.removeFromParentFragmentManager()
             }
 
             coroutineContext.cancelChildren()
@@ -488,6 +475,12 @@ class EpubNavigator :
         withMainContext {
             PluginLog.d(TAG, "::applyDecorations: $decorations for group:$group")
 
+            // The toolkit diffs by id and emits an update only for the new href, so a decoration
+            // that keeps its id but moves to another resource (e.g. TTS) stays in the old one.
+            val previousHrefs = currentDecorations[group].orEmpty().associate { it.id to it.locator.href }
+            if (decorations.any { d -> previousHrefs[d.id]?.let { it != d.locator.href } == true }) {
+                navigator.applyDecorations(emptyList(), group)
+            }
             navigator.applyDecorations(decorations, group)
 
             if (decorations.isNotEmpty()) {
@@ -652,5 +645,21 @@ class EpubNavigator :
                 disablePageTurnsWhileScrolling = disablePageTurnsWhileScrolling,
             )
         }
+    }
+}
+
+/**
+ * Runs [block] for each group in [groups], reading the group's value just before its call.
+ * [block] may suspend while another caller adds or removes groups, so iterating the map directly
+ * throws ConcurrentModificationException, and iterating a snapshot of entries re-applies a group
+ * that was cleared in the meantime.
+ */
+internal suspend fun <T> forEachCurrentGroup(
+    groups: Map<String, T>,
+    block: suspend (group: String, value: T) -> Unit,
+) {
+    for (group in groups.keys.toList()) {
+        val value = groups[group] ?: continue
+        block(group, value)
     }
 }
