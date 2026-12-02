@@ -5,6 +5,55 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 <!-- towncrier release notes start -->
 
+## [0.10.2] - 2026-11-30
+
+### Changed
+
+- **Web: `ttsEnable` no longer starts reading.**
+  It now only prepares TTS, as on iOS and Android. Call `play(null)` after it to start, as the TTS guide already shows; apps that did so started TTS twice per press on web.
+- **Web: a fatal audio error for a track that is broken in the publication now carries `details.reason`.**
+  `reason` is `missing` (404/410), `empty` (416, or an empty body) or `undecodable` (a decode error on a track the server serves as audio), so an app can report the content defect, for example to Sentry.
+  An empty 2xx body, previously retried until recovery gave up, now fails at once as `AudioStreamError`. A 5xx or unreachable server is still retried.
+
+### Fixed
+
+- **Android: applying decorations while a page loads could crash the app.**
+  Calling `applyDecorations` for a new group, or clearing a group, while a page was loading could crash with a `ConcurrentModificationException`, because the page-load re-apply was still iterating the decoration groups.
+  That re-apply now skips groups cleared while it was running, so it no longer brings back decorations that were just removed.
+- **Android: opening a publication from a file path containing spaces no longer fails with `notFound`.**
+  Plain file paths were turned into `file://` URLs without percent-encoding. They are now encoded.
+- **Web: EPUB chapters open and turn pages in Safari when the publication declares XHTML chapters as `text/html`.**
+  Such chapters without a DOCTYPE rendered in quirks mode, where Safari returned a null `document.scrollingElement`: pagination threw `TypeError`s, and pages and comic panels did not move. Chapters now get an HTML5 DOCTYPE before rendering, and a guard keeps `scrollingElement` non-null.
+- **Web: TTS starts at the page the reader is on instead of the start of the book.**
+  `ttsEnable` started at the first resource, and `play(null)` restarted from there. TTS now starts at the first paragraph visible in the reader when `play` is called, also on a chapter's last page and when `play` gets the reader's own locator, and `play(null)` resumes at the current utterance. Starting from a TTS locator mid-chapter works too; it used to restart at the top of the chapter.
+  Without a chosen voice, TTS now picks an installed voice for the text's language and never a macOS novelty voice such as "Albert". The browser used to read with its default voice, whatever language it spoke.
+  The first utterance after a page load no longer stalls for 8 seconds in Chrome.
+  `play` after `pause` speaks again; Chrome used to queue the utterance silently.
+- **Web: closing a publication stops its audio recovery and silences its late errors.**
+  A retry, probe or timeout from a closed audio publication no longer emits an error after another publication opens.
+  An audio publication still loading when it is closed now resolves quietly instead of failing the next open.
+  Closing it no longer clears the next publication's system media controls.
+  A slow error check for a track the user has already left no longer stops the track now playing.
+- **Web: narrated Nota comics zoom and pan to the narrated panel again.**
+  The comic overlay stayed on the full page during playback, because web never told it that narration had started. It now does so on each cue, as iOS and Android do, and returns to the full page when narration stops. A blue text highlight no longer covers the comic page when playback starts on it.
+- **Web: synchronised narration keeps moving the text after switching books.**
+  Opening a media-overlay book after another book could throw "Trying to use frame window when it doesn't exist", and the text stopped following the audio.
+  A reader view that finished loading after a newer view replaced it could become the active reader, or close the newer book if it failed; it is now discarded.
+  Frames that are already gone are skipped.
+- **Web: the reader view reopens after a remount while TTS is reading.** Remounting the reader (for example on a layout change) threw "Trying to use frame window when it doesn't exist" and the plugin forgot the open publication, so every later mount failed with "openPublication must resolve before the reader view mounts". A failed open now also keeps the publication, so the next mount can retry.
+- **iOS: opening a publication from a `file://` URL string no longer fails.**
+  Only `http` strings were treated as URLs, so a `file://` URL was taken for a plain path and mangled. Any string with a URL scheme is now used as a URL, as on Android.
+
+## [0.10.1] - 2026-11-23
+
+### Fixed
+
+- **Android: decorations without a `tint` were dropped.**
+  `applyDecorations` threw while parsing a decoration style with no `tint`, so the decoration never rendered, although `tint` is optional in the Dart model.
+  The tint is now read as optional.
+- **Web: narrated EPUB locators lost the audio time.**
+  The combined media-overlay locator kept only the text fragment and dropped the audio `t=` fragment, so bookmarks in narrated EPUBs saved position 00:00:00. It now carries both, as on iOS.
+
 ## [0.10.0] - 2026-11-18
 
 ### Added
