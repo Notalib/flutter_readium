@@ -12,7 +12,6 @@ private const val DEFAULT_CONTROL_PANEL_TIMEBASE_STRING = "chapter"
  */
 @Serializable
 data class FlutterAudioPreferences(
-    val volume: Double? = null,
     val pitch: Double? = null,
     val speed: Double? = null,
     val seekInterval: Double = 30.0,
@@ -22,7 +21,6 @@ data class FlutterAudioPreferences(
 ) : Configurable.Preferences<FlutterAudioPreferences> {
     override fun plus(other: FlutterAudioPreferences): FlutterAudioPreferences =
         FlutterAudioPreferences(
-            volume = other.volume ?: volume,
             pitch = other.pitch ?: pitch,
             speed = other.speed ?: speed,
             seekInterval = other.seekInterval,
@@ -51,7 +49,6 @@ data class FlutterAudioPreferences(
          */
         fun fromJSON(jsonObject: JSONObject): FlutterAudioPreferences =
             FlutterAudioPreferences(
-                volume = jsonObject.getDouble("volume"),
                 pitch = jsonObject.getDouble("pitch"),
                 speed = jsonObject.getDouble("speed"),
                 seekInterval = jsonObject.getDouble("seekInterval"),
@@ -68,7 +65,6 @@ data class FlutterAudioPreferences(
          */
         fun toJSON(preferences: FlutterAudioPreferences): JSONObject {
             val jsonObject = JSONObject()
-            jsonObject.put("volume", preferences.volume)
             jsonObject.put("pitch", preferences.pitch)
             jsonObject.put("speed", preferences.speed)
             jsonObject.put("seekInterval", preferences.seekInterval)
@@ -83,7 +79,6 @@ data class FlutterAudioPreferences(
          */
         fun fromMap(prefs: Map<*, *>): FlutterAudioPreferences =
             FlutterAudioPreferences(
-                volume = prefs["volume"] as? Double ?: 1.0,
                 pitch = prefs["pitch"] as? Double ?: 1.0,
                 speed = prefs["speed"] as? Double ?: 1.0,
                 seekInterval = prefs["seekInterval"] as? Double ?: 30.0,

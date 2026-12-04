@@ -164,6 +164,13 @@ open class AudiobookNavigator(
     private var recoveryJob: Job? = null
 
     /**
+     * Whether the app wants playback running: set by [play] and [resume], cleared by
+     * [pause]. Recovery reads it so a pause made during a retry holds.
+     */
+    @Volatile
+    private var playbackIntended: Boolean = false
+
+    /**
      * Snapshotted at construction time from [ReadiumReader.audioRecoveryPolicy] — per the
      * plugin's "no mid-stream reconfiguration" contract, a policy change via
      * `setAudioRecoveryPolicy` only takes effect for the next-opened publication.
@@ -329,6 +336,7 @@ open class AudiobookNavigator(
             }
 
             audioNavigator = newNavigator
+            applyVolume(newNavigator)
             setupNavigatorListeners()
         }
     }
@@ -370,6 +378,7 @@ open class AudiobookNavigator(
             }
 
             audioNavigator = newNavigator
+            applyVolume(newNavigator)
             setupNavigatorListeners()
 
             try {
@@ -457,6 +466,7 @@ open class AudiobookNavigator(
     }
 
     override suspend fun pause() {
+        playbackIntended = false
         val navigator = ensureNavigator()
         resetResourceLoadingWatchdog(navigator.playback.value.index)
 
@@ -466,6 +476,7 @@ open class AudiobookNavigator(
     }
 
     override suspend fun resume() {
+        playbackIntended = true
         val navigator = ensureNavigatorWithOpenMediaSession()
 
         withMainContext {
@@ -685,6 +696,21 @@ open class AudiobookNavigator(
         }
     }
 
+    /** Writes [ReadiumReader.audioVolume] to the current player, if there is one. */
+    suspend fun applyVolume() {
+        val navigator =
+            audioNavigator ?: run {
+                PluginLog.d(TAG, "::applyVolume - no navigator yet, applied on creation")
+                return
+            }
+        withMainContext { applyVolume(navigator) }
+    }
+
+    /** Must run on the main thread, like every Media3 player call. */
+    private fun applyVolume(navigator: AudioNavigator<ExoPlayerSettings, ExoPlayerPreferences>) {
+        navigator.asMedia3Player().volume = ReadiumReader.audioVolume.toFloat()
+    }
+
     /**
      * Updates Audio preferences, does not override current preferences if props are null
      */
@@ -865,6 +891,11 @@ open class AudiobookNavigator(
 
                         val navigator = rebuildNavigator(resumeLocator)
                         if (navigator != null) {
+                            // Paused while recovering: keep the fresh player paused at the resume point.
+                            if (!playbackIntended) {
+                                timebaseListener.onTimebasedPlaybackStateChanged(TimebasedState.Paused)
+                                return@launch
+                            }
                             withMainContext { navigator.play() }
 
                             val verifyTimeoutMs = (recoveryPolicy.connectionTimeoutSeconds * 1000).toLong()

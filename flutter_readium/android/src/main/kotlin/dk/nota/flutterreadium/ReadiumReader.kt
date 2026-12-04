@@ -1694,6 +1694,19 @@ object ReadiumReader :
         }
     }
 
+    /**
+     * Output volume (0–1) for audiobook and media-overlay playback. Kept for the process, so
+     * it survives closing a publication and applies to every navigator created later.
+     */
+    @Volatile
+    var audioVolume: Double = 1.0
+        private set
+
+    suspend fun audioSetVolume(volume: Double) {
+        audioVolume = volume
+        (audiobookNavigator ?: syncAudiobookNavigator)?.applyVolume()
+    }
+
     suspend fun audioUpdatePreferences(preferences: FlutterAudioPreferences) {
         _audioPreferences = preferences
 
