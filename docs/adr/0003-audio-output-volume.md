@@ -8,7 +8,7 @@
 
 Apps want audio to fade out instead of stopping abruptly, for example when a sleep timer ends. The plugin had no cheap way to change volume while playing.
 
-`AudioPreferences.volume` went through Readium's `submitPreferences`, which has side effects on two platforms. On iOS it also writes the playback rate, and the plugin rebuilds the Now Playing controls. On web it restarts position polling, which defaults to once a second, so a ramp of ten steps a second would freeze position updates. Android ignored the value. Media overlays play through the same audio navigators. TTS engines fix volume per utterance.
+`AudioPreferences.volume` went through Readium's `submitPreferences`, which has side effects on two platforms. On iOS it also writes the playback rate, and the plugin rebuilds the Now Playing controls. On web it restarts position polling, which defaulted to once a second, so a ramp of ten steps a second would freeze position updates. Android ignored the value. Media overlays play through the same audio navigators. TTS engines fix volume per utterance.
 
 Device tests on iOS and Android showed that a Dart timer keeps running in the background while audio plays, so an app can drive a fade itself.
 
@@ -34,7 +34,7 @@ Separately, a pause could be undone by the plugin:
 
 - Breaking for apps that set `AudioPreferences.volume`; they call `audioSetVolume` instead. It is removed without deprecation because the package is 0.x and had a single known user.
 - Apps own the fade policy and must restore the volume themselves, including when playback resumes from outside the app, such as the lock screen.
-- Fading against a chapter boundary is only as precise as the position updates (iOS 0.2 s, web 1 s by default), so apps should leave a margin.
+- Stopping at a chapter boundary is only as precise as the position updates. They now default to every 0.2 s on all platforms; before, Android ignored `updateIntervalSecs` and web polled once a second.
 - The iOS and web players are reached through private toolkit members, so a toolkit upgrade can break them. Unit tests on both platforms check the shape, and the fallback is a no-op.
 - On iOS the plugin, not the toolkit, now advances between resources. A toolkit change to that sequence must be mirrored in `FlutterAudioNavigator`.
 
