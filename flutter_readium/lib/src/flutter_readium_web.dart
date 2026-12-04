@@ -392,6 +392,11 @@ class FlutterReadiumWebPlugin extends FlutterReadiumPlatform {
   }
 
   @override
+  Future<void> audioSetVolume(double volume) async {
+    JsPublicationChannel.audioSetVolume(volume);
+  }
+
+  @override
   Future<void> audioSeekBy(Duration offset) async {
     JsPublicationChannel.seekBy(offset.inMilliseconds / 1000.0);
   }

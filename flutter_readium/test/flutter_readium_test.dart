@@ -157,6 +157,11 @@ class MockFlutterReadiumPlatform with MockPlatformInterfaceMixin implements Flut
   @override
   Future<void> audioSetPreferences(AudioPreferences prefs) async {}
 
+  final volumes = <double>[];
+
+  @override
+  Future<void> audioSetVolume(double volume) async => volumes.add(volume);
+
   @override
   Future<void> audioSeekBy(Duration offset) async {}
 
@@ -325,6 +330,16 @@ void main() {
         () => reader.audioEnable(),
         throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'InvalidArgument')),
       );
+    });
+  });
+
+  group('audioSetVolume', () {
+    test('clamps the volume to 0–1', () async {
+      await reader.audioSetVolume(-0.5);
+      await reader.audioSetVolume(0.3);
+      await reader.audioSetVolume(2);
+
+      expect(platform.volumes, [0.0, 0.3, 1.0]);
     });
   });
 

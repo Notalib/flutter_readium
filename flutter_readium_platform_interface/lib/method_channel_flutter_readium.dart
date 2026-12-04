@@ -300,6 +300,9 @@ class MethodChannelFlutterReadium extends FlutterReadiumPlatform {
       methodChannel.invokeMethod('audioSetPreferences', prefs.toJson());
 
   @override
+  Future<void> audioSetVolume(double volume) => methodChannel.invokeMethod('audioSetVolume', {'volume': volume});
+
+  @override
   Future<void> audioSeekBy(Duration offset) => methodChannel.invokeMethod('audioSeekBy', offset.inSeconds);
 
   @override

@@ -138,6 +138,20 @@ void main() {
       expect(methodChannelReadium.defaultPDFPreferences?.toJson(), preferences.toJson());
     });
 
+    test('audioSetVolume invokes the channel with the volume in a map', () async {
+      await methodChannelReadium.audioSetVolume(0.4);
+      expect(
+        log,
+        contains(
+          isA<MethodCall>().having((c) => c.method, 'method', 'audioSetVolume').having(
+            (c) => c.arguments,
+            'arguments',
+            {'volume': 0.4},
+          ),
+        ),
+      );
+    });
+
     test('setNarrationSyncEnabled invokes the channel with the bool argument', () async {
       await methodChannelReadium.setNarrationSyncEnabled(true);
       await methodChannelReadium.setNarrationSyncEnabled(false);

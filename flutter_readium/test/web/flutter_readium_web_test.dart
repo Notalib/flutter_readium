@@ -431,9 +431,15 @@ void main() {
     });
 
     test('audioSetPreferences sends preferences as JSON', () async {
-      await plugin.audioSetPreferences(const AudioPreferences(volume: 0.5));
+      await plugin.audioSetPreferences(const AudioPreferences(speed: 1.5));
 
-      expect(_decodeArg(FakeReadiumReader.callsTo('setAudioPreferences').single, 0), containsPair('volume', 0.5));
+      expect(_decodeArg(FakeReadiumReader.callsTo('setAudioPreferences').single, 0), containsPair('speed', 1.5));
+    });
+
+    test('audioSetVolume passes the volume through', () async {
+      await plugin.audioSetVolume(0.25);
+
+      expect(FakeReadiumReader.callsTo('setAudioVolume').single.args, [0.25]);
     });
 
     test('audioSeekBy converts the offset to fractional seconds', () async {

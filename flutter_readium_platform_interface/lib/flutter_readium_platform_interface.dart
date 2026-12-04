@@ -223,6 +223,9 @@ abstract class FlutterReadiumPlatform extends PlatformInterface {
     'audioSetPreferences() has not been implemented',
   );
 
+  /// Sets the volume of audiobook and media-overlay playback, from 0.0 to 1.0.
+  Future<void> audioSetVolume(double volume) => throw UnimplementedError('audioSetVolume() has not been implemented');
+
   /// Seek in audio playback relative to current position by the given offset in seconds. Positive values seek forward, negative values seek backward.
   /// This is an alternative to next/previous which seeks by a fixed interval.
   Future<void> audioSeekBy(Duration offset) => throw UnimplementedError('seekInAudio() has not been implemented');
