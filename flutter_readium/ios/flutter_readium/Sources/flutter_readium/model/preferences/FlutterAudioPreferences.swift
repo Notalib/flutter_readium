@@ -1,8 +1,6 @@
 import Foundation
 
 public struct FlutterAudioPreferences {
-  public var volume: Double
-
   public var speed: Double
 
   public var pitch: Double
@@ -20,7 +18,6 @@ public struct FlutterAudioPreferences {
   public var updateIntervalSecs: TimeInterval
 
   public init(
-    volume: Double = 1.0,
     rate: Double = 1.0,
     pitch: Double = 1.0,
     seekInterval: Double = 30,
@@ -30,7 +27,6 @@ public struct FlutterAudioPreferences {
     controlPanelTimebase: ControlPanelTimebase = ControlPanelTimebase.chapter,
     updateIntervalSecs: TimeInterval = 0.2)
   {
-    self.volume = volume
     self.speed = rate
     self.pitch = pitch
     self.seekInterval = seekInterval
@@ -43,7 +39,6 @@ public struct FlutterAudioPreferences {
 
   init(fromMap jsonMap: Dictionary<String, Any>) throws {
     let map = jsonMap,
-        volume = map["volume"] as? Double ?? 1.0,
         rate = map["speed"] as? Double ?? 1.0,
         pitch = map["pitch"] as? Double ?? 1.0,
         seekInterval = map["seekInterval"] as? Double ?? 30,
@@ -55,6 +50,6 @@ public struct FlutterAudioPreferences {
 
     let avRate = clamp(rate, minValue: 0.1, maxValue: 5.0)
     let avPitch = clamp(pitch, minValue: 0.5, maxValue: 2.0)
-    self.init(volume: volume, rate: avRate, pitch: avPitch, seekInterval: seekInterval, continuousSeeking: continuousSeeking, allowExternalSeeking: allowExternalSeeking, controlPanelInfoType: controlPanelInfoType, controlPanelTimebase: controlPanelTimebase, updateIntervalSecs: updateIntervalSecs)
+    self.init(rate: avRate, pitch: avPitch, seekInterval: seekInterval, continuousSeeking: continuousSeeking, allowExternalSeeking: allowExternalSeeking, controlPanelInfoType: controlPanelInfoType, controlPanelTimebase: controlPanelTimebase, updateIntervalSecs: updateIntervalSecs)
   }
 }
