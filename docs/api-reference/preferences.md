@@ -109,7 +109,6 @@ await reader.ttsSetPreferences(TTSPreferences(speed: 1.3));
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `volume` | `double?` | Playback volume. |
 | `speed` | `double?` | Playback speed multiplier (1.0 = normal). |
 | `pitch` | `double?` | Pitch multiplier (1.0 = normal). |
 | `seekInterval` | `double?` | Interval in seconds skipped by `goForward` / `goBackward`. |
@@ -121,6 +120,8 @@ await reader.ttsSetPreferences(TTSPreferences(speed: 1.3));
 ```dart
 await reader.audioSetPreferences(AudioPreferences(speed: 1.5, seekInterval: 30));
 ```
+
+Volume is not a preference; set it with [`audioSetVolume`](./flutter-readium.md#audio).
 
 ### ControlPanelInfoType
 
