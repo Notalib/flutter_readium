@@ -36,7 +36,7 @@ import { initializeMediaOverlayNavigator, initializeGuidedNavigationNavigator } 
 // Preferences
 import { setEpubPreferencesFromString, pluginPrefsFromJson } from "./preferences/FlutterEpubPreferences";
 import { ttsPreferencesFromJson } from "./preferences/FlutterTTSPreferences";
-import { applyAudioPreferences } from "./preferences/FlutterAudioPreferences";
+import { applyAudioPreferences, setOutputVolume } from "./preferences/FlutterAudioPreferences";
 // Sync narration
 import {
   ComicRegion,
@@ -1713,6 +1713,11 @@ class _ReadiumReader {
     }
 
     log.warn("audioEnable: no audiobook or Media Overlay content detected");
+  }
+
+  public setAudioVolume(volume: number): void {
+    log.debug("setAudioVolume", volume);
+    setOutputVolume(volume, this._audioNav);
   }
 
   public setAudioPreferences(preferencesJson: string): void {

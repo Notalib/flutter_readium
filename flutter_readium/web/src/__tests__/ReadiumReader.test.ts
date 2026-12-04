@@ -230,14 +230,14 @@ describe("audio stop lifecycle", () => {
       // Every production assignment site stamps the navigator's publication;
       // the retry rebuild is keyed on that identity.
       (reader as any)._audioNavPublication = publication;
-      (reader as any)._activeAudioPreferencesJson = '{"volume":0.5}';
+      (reader as any)._activeAudioPreferencesJson = '{"speed":1.5}';
 
       reader.play();
 
       expect(retryAfterFailure).toHaveBeenCalledTimes(1);
       expect(recreate).toHaveBeenCalledTimes(1);
       expect(recreate.mock.calls[0][0]).toBe(locator);
-      expect(recreate.mock.calls[0][1]).toBe('{"volume":0.5}');
+      expect(recreate.mock.calls[0][1]).toBe('{"speed":1.5}');
       expect((reader as any)._audioNav).toBe(rebuiltNav);
       expect(rebuiltNav.play).toHaveBeenCalledTimes(1);
     });
