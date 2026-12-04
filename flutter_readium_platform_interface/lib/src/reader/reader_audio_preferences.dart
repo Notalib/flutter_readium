@@ -90,7 +90,8 @@ class AudioPreferences with Equatable implements JSONable {
   /// This may be used to enable features like chapter skipping or seeking to specific timestamps.
   final bool? allowExternalSeeking;
 
-  /// The interval in seconds for updating the audio playback position. This is used to determine how frequently the app should update the UI or perform other actions based on the current playback position.
+  /// Seconds between playback position updates. Defaults to 0.2 on all platforms. iOS and Android
+  /// read it when audio is enabled; web also applies later changes.
   final double? updateIntervalSecs;
 
   /// The type of information to display on the control panel during audio playback.

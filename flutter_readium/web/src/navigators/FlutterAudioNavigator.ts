@@ -781,7 +781,7 @@ export class FlutterAudioNavigator {
         preservePitch: true,
         skipBackwardInterval: 10,
         skipForwardInterval: 30,
-        pollInterval: 1000,
+        pollInterval: 200, // Same 0.2 s default as iOS and Android.
         autoPlay: true, // Auto-advance to next track by default.
         enableMediaSession: true, // Whether to integrate with the browser's Media Session API
       },

@@ -37,6 +37,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import org.readium.adapter.exoplayer.audio.ExoPlayerEngine
 import org.readium.adapter.exoplayer.audio.ExoPlayerEngineProvider
 import org.readium.adapter.exoplayer.audio.ExoPlayerNavigatorFactory
 import org.readium.adapter.exoplayer.audio.ExoPlayerPreferences
@@ -53,6 +54,8 @@ import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.util.DebugError
 import org.readium.r2.shared.util.Error
 import org.readium.r2.shared.util.getOrElse
+import org.readium.r2.shared.util.units.Hz
+import org.readium.r2.shared.util.units.hz
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.time.Duration
@@ -60,6 +63,9 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 private const val TAG = "AudioNavigator"
+
+/** Same default as iOS and web. */
+private const val DEFAULT_UPDATE_INTERVAL_SECS = 0.2
 
 /** Max time [goToLocator] waits for ExoPlayer to reflect a seek before giving up. */
 private val SEEK_SETTLE_TIMEOUT = 5.seconds
@@ -230,8 +236,14 @@ open class AudiobookNavigator(
                             ?: ControlPanelInfoType.STANDARD,
                     coverCache = coverImageCache,
                 )
-            }),
+            }, configuration = ExoPlayerEngine.Configuration(positionRefreshRate = positionRefreshRate())),
         )
+
+    /** Upstream polls the position at 2 Hz unless told otherwise; match the other platforms. */
+    private fun positionRefreshRate(): Hz {
+        val intervalSecs = (preferences.updateIntervalSecs ?: DEFAULT_UPDATE_INTERVAL_SECS).coerceAtLeast(0.05)
+        return (1.0 / intervalSecs).hz
+    }
 
     /**
      * Runs [create] on the main context in a detached coroutine and waits at most
