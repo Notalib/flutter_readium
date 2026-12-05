@@ -137,9 +137,9 @@ extension Publication {
       let items = overlay.items.map { item -> FlutterMediaOverlayItem in
         if let match = toc.first(where: { $0.href == item.text }) {
           lastTocMatch = match
-          return item.copyWith(tocTitle: match.title, tocHref: match.href)
+          return item.copyWith(tocTitle: match.title ?? item.tocTitle, tocHref: match.href)
         } else if let last = lastTocMatch, last.href.substringBeforeLast("#") == item.textFile {
-          return item.copyWith(tocTitle: last.title, tocHref: last.href)
+          return item.copyWith(tocTitle: last.title ?? item.tocTitle, tocHref: last.href)
         }
         return item
       }
@@ -191,6 +191,7 @@ extension Publication {
         entry.json,
         atPosition: entry.position,
         atTocHref: nil,
+        title: entry.resource.title,
         readingOrderDuration: entry.resource.duration,
         tocHrefs: toc.map { $0.href }
       )
@@ -227,7 +228,8 @@ extension Publication {
         let duration = roEntry?.element.duration
         let items = overlay.items.map { item -> FlutterMediaOverlayItem in
           FlutterMediaOverlayItem(
-            audio: item.audio, text: item.text, position: position, readingOrderDuration: duration)
+            audio: item.audio, text: item.text, position: position,
+            tocTitle: roEntry?.element.title, readingOrderDuration: duration)
         }
         return FlutterMediaOverlay(items: items, readingOrderDuration: duration, narrationContainerTocHrefs: overlay.narrationContainerTocHrefs)
       }
@@ -262,7 +264,8 @@ extension Publication {
         let duration = roEntry?.element.duration
         let items = overlay.items.map { item in
           FlutterMediaOverlayItem(
-            audio: item.audio, text: item.text, position: position, readingOrderDuration: duration)
+            audio: item.audio, text: item.text, position: position,
+            tocTitle: roEntry?.element.title, readingOrderDuration: duration)
         }
         return FlutterMediaOverlay(items: items, readingOrderDuration: duration, narrationContainerTocHrefs: overlay.narrationContainerTocHrefs)
       }
