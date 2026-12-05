@@ -17,6 +17,7 @@ extension type ReadiumReader._(JSObject _) implements JSObject {
   );
   external JSPromise<JSString> getPublication(JSString link);
   external JSPromise<JSString> loadAsCurrentPublication(JSString link);
+  external JSPromise<JSString> openPublicationFromBytes(JSUint8Array bytes, JSString fileName);
   external JSPromise goTo(JSString locatorJson);
   external void goBackward();
   external void goForward();
@@ -133,6 +134,10 @@ class JsPublicationChannel {
   /// Makes the publication at [link] the current one. Returns the open one as is if [link] is already open.
   Future<String> loadAsCurrentPublication(String link) =>
       _manifestJson(() => _readiumReader.loadAsCurrentPublication(link.toJS));
+
+  /// Opens a zipped publication from archive bytes; returns its manifest JSON.
+  Future<String> openPublicationFromBytes(Uint8List bytes, String fileName) =>
+      _manifestJson(() => _readiumReader.openPublicationFromBytes(bytes.toJS, fileName.toJS));
 
   Future<String> _manifestJson(JSPromise<JSString> Function() load) async {
     try {

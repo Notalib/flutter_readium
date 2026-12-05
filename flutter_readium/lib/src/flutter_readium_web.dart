@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop' as js_interop;
 
+import 'package:collection/collection.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_readium_platform_interface/flutter_readium_platform_interface.dart';
 import 'package:flutter_web_plugins/flutter_web_plugins.dart';
@@ -206,7 +207,28 @@ class FlutterReadiumWebPlugin extends FlutterReadiumPlatform {
   @override
   Future<Publication> openPublication(String pubUrl) async {
     final publication = await _parsePublication(JsPublicationChannel().loadAsCurrentPublication(pubUrl));
+    await _afterLoadAsCurrent(pubUrl, publication);
+    return publication;
+  }
 
+  @override
+  Future<Publication> openPublicationFromBytes(Uint8List bytes, String fileName) async {
+    final publication = await _parsePublication(
+      JsPublicationChannel().openPublicationFromBytes(bytes, fileName),
+    );
+    // The TS side serves the archive at a virtual URL and set it as the manifest's
+    // self link; recover it like ReadiumWebViewState does to drive the audiobook path.
+    final pubUrl = publication.links.firstWhereOrNull((final link) => link.rels.contains('self'))?.href;
+    if (pubUrl == null) {
+      throw ReadiumException(ReadiumError('Zipped publication has no manifest self link'));
+    }
+    await _afterLoadAsCurrent(pubUrl, publication);
+    return publication;
+  }
+
+  /// Registers the JS->Dart callbacks and starts audio for pure audiobooks,
+  /// after the JS side has made the publication at [pubUrl] current.
+  Future<void> _afterLoadAsCurrent(String pubUrl, Publication publication) async {
     // Register the JS->Dart callbacks that ReadiumWebViewState would otherwise set up on
     // mount. Audio can be enabled as soon as the publication is loaded, so player state and
     // errors need somewhere to land before any reader view exists. The widget re-registers
@@ -239,8 +261,6 @@ class FlutterReadiumWebPlugin extends FlutterReadiumPlatform {
         throw ReadiumException(ReadiumError('Exception opening audiobook on web: $e'));
       }
     }
-
-    return publication;
   }
 
   @override

@@ -4,6 +4,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart' show Color;
 import 'package:flutter_readium/src/flutter_readium_web.dart';
@@ -14,13 +15,18 @@ import 'support/fake_readium_reader.dart';
 
 const _audiobookProfile = 'https://readium.org/webpub-manifest/profiles/audiobook';
 
-String _manifest({Object? title = 'Test Book', Object? sortAs, List<String>? conformsTo}) => jsonEncode({
+String _manifest({
+  Object? title = 'Test Book',
+  Object? sortAs,
+  List<String>? conformsTo,
+  List<Object>? links,
+}) => jsonEncode({
   'metadata': {
     'title': title,
     'sortAs': ?sortAs,
     'conformsTo': ?conformsTo,
   },
-  'links': <Object>[],
+  'links': links ?? <Object>[],
   'readingOrder': [
     {'href': 'ch1.xhtml', 'type': 'application/xhtml+xml'},
   ],
@@ -224,6 +230,44 @@ void main() {
       await subscription.cancel();
 
       expect(received, [ReadiumReaderStatus.loading]);
+    });
+  });
+
+  group('openPublicationFromBytes', () {
+    const virtualSelfUrl = 'http://localhost:8080/readium-zip/abc-123/manifest.json';
+
+    String virtualManifest({List<String>? conformsTo}) => _manifest(
+      conformsTo: conformsTo,
+      links: [
+        {'rel': 'self', 'href': virtualSelfUrl},
+      ],
+    );
+
+    test('sends the bytes and file name to JS and returns the parsed manifest', () async {
+      FakeReadiumReader.returns('openPublicationFromBytes', virtualManifest());
+
+      final publication = await plugin.openPublicationFromBytes(Uint8List.fromList([1, 2, 3]), 'book.cbz');
+
+      expect(publication.metadata.title, 'Test Book');
+      expect(FakeReadiumReader.calls.map((c) => c.method), ['openPublicationFromBytes']);
+      expect(FakeReadiumReader.calls.single.args[1], 'book.cbz');
+    });
+
+    test('opens a zipped audiobook in the JS navigator at its virtual URL', () async {
+      FakeReadiumReader.returns('openPublicationFromBytes', virtualManifest(conformsTo: [_audiobookProfile]));
+
+      await plugin.openPublicationFromBytes(Uint8List(0), 'book.audiobook');
+
+      expect(FakeReadiumReader.callsTo('openPublication').single.args[0], virtualSelfUrl);
+    });
+
+    test('fails when the manifest has no self link to recover the virtual URL from', () async {
+      FakeReadiumReader.returns('openPublicationFromBytes', _manifest());
+
+      await expectLater(
+        plugin.openPublicationFromBytes(Uint8List(0), 'book.webpub'),
+        throwsA(isA<ReadiumException>()),
+      );
     });
   });
 

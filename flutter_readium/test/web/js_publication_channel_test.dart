@@ -20,6 +20,7 @@ final _asyncEntryPoints = <String, Future<Object?> Function()>{
   ),
   'getPublication': () => JsPublicationChannel().getPublication('https://example.com/book'),
   'loadAsCurrentPublication': () => JsPublicationChannel().loadAsCurrentPublication('https://example.com/book'),
+  'openPublicationFromBytes': () => JsPublicationChannel().openPublicationFromBytes(Uint8List(0), 'book.zip'),
   'goTo': () => JsPublicationChannel.goToLocator('{}'),
   'ttsGetAvailableVoices': JsPublicationChannel.ttsGetAvailableVoices,
   'ttsEnable': () => JsPublicationChannel.ttsEnable('{}'),
