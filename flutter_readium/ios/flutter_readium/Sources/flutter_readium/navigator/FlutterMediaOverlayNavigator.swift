@@ -250,7 +250,8 @@ public class FlutterMediaOverlayNavigator : FlutterAudioNavigator
     let currentTextFile = audioLocator.flatMap { mediaOverlayItemFromAudioLocator($0)?.textFile }
     let crossResource = currentTextFile == nil
       || currentTextFile != textLocator.href.string
-    guard let matchingMediaOverlayItem = self.mediaOverlays.firstMap({ $0.itemFromLocator(textLocator, allowResourceFallback: crossResource) }),
+    guard let matchingMediaOverlayItem = FlutterMediaOverlay.unambiguousItemFromTextId(in: mediaOverlays, for: textLocator, baseURL: publication.baseURL)
+            ?? self.mediaOverlays.firstMap({ $0.itemFromLocator(textLocator, allowResourceFallback: crossResource) }),
           var audioLocator = matchingMediaOverlayItem.asAudioLocator else {
       Log.navigator.warn("mapTextLocatorToMediaOverlayAudioLocator - no media overlay matched text locator " +
                          "href=\(textLocator.href.string) mediaType=\(textLocator.mediaType.string) fragments=\(textLocator.locations.fragments)")

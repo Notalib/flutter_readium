@@ -25,7 +25,7 @@ extension Locator {
   }
 
   var textId: String? {
-    let cssFragment = locations.fragments.first(where: { $0.hasPrefix("#") }) ?? locations.cssSelector
+    let cssFragment = locations.cssSelector ?? locations.fragments.first(where: { !$0.isEmpty && !$0.contains("=") })
     return cssFragment?.removingPrefix("#")
   }
 
