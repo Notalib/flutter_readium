@@ -19,14 +19,13 @@ extension LocationExtension on Locations {
     return copyWith(fragments: newFragments);
   }
 
-  Locations copyWithPhysicalPageNumber(final String? index) {
-    final newFragments = [
-      ...fragments.where((final e) => !e.startsWith('physicalPage=')),
-      if (index != null) 'physicalPage=$index',
-    ];
-
-    return copyWith(fragments: newFragments);
-  }
+  /// Sets the `physicalPage` location read by [physicalPage]; `null` removes it.
+  ///
+  /// Any legacy `physicalPage=` fragment is dropped so it cannot resurface as fallback.
+  Locations copyWithPhysicalPageNumber(final String? index) => copyWith(
+    fragments: fragments.where((final e) => !e.startsWith('physicalPage=')).toList(),
+    additionalProperties: <String, dynamic>{'physicalPage': index},
+  );
 
   Locations copyWithPage(final int? index) {
     final newFragments = [
@@ -48,7 +47,13 @@ extension LocationExtension on Locations {
     return copyWith(fragments: newFragments);
   }
 
-  String? get physicalPage => fragments.firstWhereOrNull((final f) => f.startsWith('physicalPage='))?.split('=').last;
+  /// Label of the latest physical page break, e.g. "42" or "iv".
+  ///
+  /// Read from the `physicalPage` location. A legacy `physicalPage=` fragment, as found in
+  /// older saved locators, is used as fallback.
+  String? get physicalPage =>
+      this['physicalPage'] as String? ??
+      fragments.firstWhereOrNull((final f) => f.startsWith('physicalPage='))?.split('=').last;
 
   int? get page => int.tryParse(
     fragments.firstWhereOrNull((final f) => f.startsWith('page='))?.split('=').last ?? '',

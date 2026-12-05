@@ -148,13 +148,32 @@ extension Publication {
   }
 
   func getSyncNarrationMediaOverlays() async -> [FlutterMediaOverlay]? {
+    let overlays: [FlutterMediaOverlay]?
     if (containsGuidedNavigationMediaOverlays) {
-      return await getGuidedNavigationMediaOverlays()
+      overlays = await getGuidedNavigationMediaOverlays()
     }
     else if (containsSyncNarration) {
-      return await getMediaOverlays()
+      overlays = await getMediaOverlays()
     }
-    return nil
+    else {
+      return nil
+    }
+    guard let overlays else { return nil }
+    let documentIds = await pageBreakDocumentIds(overlays)
+    return overlays.withPhysicalPages(pageList, documentIds: documentIds)
+  }
+
+  /// Element ids in document order for every narrated text file that holds a page break without a
+  /// narration cue, keyed by `FlutterMediaOverlayItem.textFile`. Other files are not read, since
+  /// the cued page breaks already give the page.
+  private func pageBreakDocumentIds(_ overlays: [FlutterMediaOverlay]) async -> [String: [String]] {
+    var result: [String: [String]] = [:]
+    for textFile in overlays.textFilesWithUncuedPageBreaks(pageList) {
+      if let tree = await xhtmlIdTree(hrefRelativePath: textFile) {
+        result[textFile] = tree.ids
+      }
+    }
+    return result
   }
 
   func getMediaOverlays() async -> [FlutterMediaOverlay]? {

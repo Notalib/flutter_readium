@@ -470,3 +470,78 @@ final class GuidedBoundaryInitializationTests: XCTestCase {
     XCTAssertEqual(corrected.first?.itemFromTocHref("s2", inHref: "ch.xhtml")?.audioStart, 10)
   }
 }
+
+final class PhysicalPageTests: XCTestCase {
+  private let pageList = [
+    Link(href: "one.xhtml#p21", title: "21"),
+    Link(href: "two.xhtml#p22", title: "22"),
+  ]
+
+  private func pages(_ documentIds: [String: [String]] = [:], _ overlays: [String]...) -> [String?] {
+    overlays
+      .map { texts in makeOverlay(texts.map { makeItem(audio: "a.mp3#t=0,1", text: $0) }) }
+      .withPhysicalPages(pageList, documentIds: documentIds)
+      .flatMap(\.items)
+      .map(\.physicalPage)
+  }
+
+  private func filesToRead(_ overlays: [String]...) -> [String] {
+    overlays
+      .map { texts in makeOverlay(texts.map { makeItem(audio: "a.mp3#t=0,1", text: $0) }) }
+      .textFilesWithUncuedPageBreaks(pageList + [Link(href: "two.xhtml#no-label")])
+  }
+
+  func testFilesWhosePageBreaksAllHaveNarrationCuesAreNotRead() {
+    XCTAssertEqual(filesToRead(["one.xhtml#p21", "one.xhtml#a"], ["two.xhtml#p22"]), [])
+  }
+
+  func testOnlyFilesWithAnUncuedPageBreakAreRead() {
+    XCTAssertEqual(filesToRead(["one.xhtml#p21", "one.xhtml#a"], ["two.xhtml#b"]), ["two.xhtml"])
+  }
+
+  func testNarratedPageBreakAdvancesThePageWithoutDocumentIds() {
+    XCTAssertEqual(pages([:], ["one.xhtml#a", "one.xhtml#p21", "one.xhtml#b"]), [nil, "21", "21"])
+  }
+
+  func testPageBreakWithoutNarrationCueAppliesToTheTextAfterIt() {
+    XCTAssertEqual(pages(["one.xhtml": ["a", "p21", "b"]], ["one.xhtml#a", "one.xhtml#b"]), [nil, "21"])
+  }
+
+  func testUncuedPageBreakAtTheStartOfAResourceAppliesToItsFirstText() {
+    XCTAssertEqual(
+      pages(["one.xhtml": ["p21", "a"], "two.xhtml": ["section", "p22", "b"]], ["one.xhtml#a"], ["two.xhtml#b"]),
+      ["21", "22"])
+  }
+
+  func testTextBeforeTheFirstPageBreakInAResourceKeepsThePreviousPage() {
+    XCTAssertEqual(
+      pages(["one.xhtml": ["p21", "a"], "two.xhtml": ["b", "p22", "c"]], ["one.xhtml#a"], ["two.xhtml#b", "two.xhtml#c"]),
+      ["21", "21", "22"])
+  }
+
+  func testItemMissingFromTheDocumentIdsFallsBackToAnExactPageBreakMatch() {
+    XCTAssertEqual(pages(["two.xhtml": ["b"]], ["two.xhtml#p22", "two.xhtml#c"]), ["22", "22"])
+  }
+
+  /// The page break `p2` has no narration cue; loading the overlays reads the XHTML so `b` still gets page 2.
+  func testLoadedOverlaysResolveAnUncuedPageBreakFromTheXhtml() async throws {
+    let container = BoundaryFixtureContainer(files: [
+      "sync.json": """
+        {"narration":[{"text":"ch.xhtml#a","audio":"ch.mp3#t=0,5"},{"text":"ch.xhtml#b","audio":"ch.mp3#t=5,10"}]}
+        """,
+      "ch.xhtml": #"<html><body><p id="a"/><span id="p2"/><p id="b"/></body></html>"#,
+    ])
+    let publication = Publication(manifest: Manifest(
+      metadata: Metadata(title: "Physical page test"),
+      readingOrder: [Link(href: "ch.xhtml", mediaType: .xhtml, duration: 10,
+        alternates: [Link(href: "sync.json", mediaType: MediaType("application/vnd.syncnarr+json")!)])],
+      resources: [Link(href: "ch.mp3", mediaType: .mp3)],
+      subcollections: ["pageList": [PublicationCollection(links: [Link(href: "ch.xhtml#p2", title: "2")])]]
+    ), container: container)
+
+    let loaded = await publication.getSyncNarrationMediaOverlays()
+    let overlays = try XCTUnwrap(loaded)
+
+    XCTAssertEqual(overlays.flatMap(\.items).map(\.physicalPage), [nil, "2"])
+  }
+}
