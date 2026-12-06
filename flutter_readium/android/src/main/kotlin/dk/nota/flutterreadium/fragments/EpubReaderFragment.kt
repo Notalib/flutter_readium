@@ -1086,7 +1086,7 @@ class EpubReaderFragment :
                     } else {
                         val end = style.side == "end"
                         val color =
-                            if (android.graphics.Color.alpha(style.tint) == 0) {
+                            if (!style.hasTint) {
                                 ""
                             } else {
                                 val r = android.graphics.Color.red(style.tint)

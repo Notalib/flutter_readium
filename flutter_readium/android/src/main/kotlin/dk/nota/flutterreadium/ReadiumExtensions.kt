@@ -174,7 +174,7 @@ fun decorationStyleFromMap(decoMap: Map<*, *>?): Decoration.Style? {
                     }
                     val side = if (marker?.get("side") == "end") "end" else "start"
                     val anchor = if (marker?.get("anchor") == "page") "page" else "text"
-                    MarginMarkerStyle(label, icon, side, anchor, tint)
+                    MarginMarkerStyle(label, icon, side, anchor, tint, hasTint = tintColorStr != null)
                 }
 
                 else -> {

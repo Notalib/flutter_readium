@@ -8,7 +8,7 @@ import org.readium.r2.navigator.Decoration
  * Margin marker: a text [label] or built-in [icon] floated into the page margin, level with the
  * first line of the range. [side] is "start" or "end" (logical, so it flips in RTL).
  * [anchor] is "page" (near the page edge) or "text" (a small gap from the text column).
- * A transparent [tint] means no tint was set.
+ * [hasTint] is false when no tint was set; an explicit transparent tint keeps the marker invisible.
  */
 @Parcelize
 data class MarginMarkerStyle(
@@ -17,6 +17,7 @@ data class MarginMarkerStyle(
     val side: String,
     val anchor: String,
     @ColorInt override val tint: Int,
+    val hasTint: Boolean,
 ) : Decoration.Style,
     Decoration.Style.Tinted {
     companion object {
