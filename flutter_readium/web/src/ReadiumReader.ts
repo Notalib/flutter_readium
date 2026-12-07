@@ -24,6 +24,7 @@ import { FlutterDivinaNavigator } from "./navigators/FlutterDivinaNavigator";
 import {
   FlutterAudioNavigator,
   isPlayingOrResuming,
+  makePlainAudioLocatorEnricher,
   pauseForUser,
   seekAudioAndResume,
   setAudioEmissionsEnabled,
@@ -438,12 +439,16 @@ class _ReadiumReader {
       if (!this._audioNav) {
         log.info("goTo: stopped audiobook — storing pending audio locator", audioLocator.href, audioLocator.locations?.fragments);
         this._stoppedAudioLocator = audioLocator;
+        // Report the same fields a live navigator would, so a bookmark taken now is complete.
+        const reported = this._publication
+          ? makePlainAudioLocatorEnricher(this._publication)(audioLocator)
+          : audioLocator;
         window.updateTimebasedPlayerState?.(
           JSON.stringify({
             state: "none",
             currentOffset: null,
             currentDuration: null,
-            currentLocator: audioLocator.serialize(),
+            currentLocator: reported.serialize(),
           })
         );
         return;
