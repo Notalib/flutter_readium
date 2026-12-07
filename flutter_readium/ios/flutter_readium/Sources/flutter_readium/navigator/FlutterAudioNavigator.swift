@@ -87,6 +87,7 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
       config: AudioNavigator.Configuration(
         preferences: AudioPreferences(fromFlutterPrefs: _preferences),
         playbackRefreshInterval: _preferences.updateIntervalSecs,
+        audioSession: _audioSessionConfig,
       ),
       // Keeps the AVAudioSession active through automatic pauses in the background; see
       // the class doc.
@@ -576,6 +577,8 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
   /// change via `setAudioRecoveryPolicy` only takes effect for the
   /// next-opened publication.
   internal let _recoveryPolicy = AudioRecoveryPolicy.current
+  /// Captured like `_recoveryPolicy`, so a recovery rebuild applies the same session.
+  private let _audioSessionConfig = IOSAudioSessionConfig.current
   /// Terminal-failure latch. Must be an explicit flag: inferring it from
   /// `_lastTimebasedPlayerState` is unreliable, as rebuilt navigators emit
   /// paused/loading states that would overwrite a `.failure` there.

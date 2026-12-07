@@ -190,6 +190,11 @@ class MethodChannelFlutterReadium extends FlutterReadiumPlatform {
   }
 
   @override
+  Future<void> setIOSAudioSessionConfig(IOSAudioSessionConfig config) async {
+    await methodChannel.invokeMethod<void>('setIOSAudioSessionConfig', config.toJson());
+  }
+
+  @override
   Future<Publication> openPublication(String pubUrl) async {
     final publicationString = await methodChannel
         .invokeMethod<String>('openPublication', [pubUrl])

@@ -967,6 +967,64 @@ void main() {
   });
 
   // ---------------------------------------------------------------------------
+  // IOSAudioSessionConfig
+  // ---------------------------------------------------------------------------
+  group('IOSAudioSessionConfig', () {
+    test("defaults match Readium's own session configuration", () {
+      expect(const IOSAudioSessionConfig().toJson(), {
+        'category': 'playback',
+        'mode': 'spokenAudio',
+        'routeSharingPolicy': 'longFormAudio',
+        'options': <String>[],
+      });
+    });
+
+    test('toJson uses the AVAudioSession names, options in a stable order', () {
+      const config = IOSAudioSessionConfig(
+        category: IOSAudioSessionCategory.playAndRecord,
+        mode: IOSAudioSessionMode.defaultMode,
+        routeSharingPolicy: IOSAudioRouteSharingPolicy.defaultPolicy,
+        options: {IOSAudioSessionOption.defaultToSpeaker, IOSAudioSessionOption.allowBluetoothA2DP},
+      );
+      expect(config.toJson(), {
+        'category': 'playAndRecord',
+        'mode': 'default',
+        'routeSharingPolicy': 'default',
+        'options': ['allowBluetoothA2DP', 'defaultToSpeaker'],
+      });
+    });
+
+    test('fromJson round-trips toJson', () {
+      const config = IOSAudioSessionConfig(
+        category: IOSAudioSessionCategory.playAndRecord,
+        mode: IOSAudioSessionMode.voiceChat,
+        routeSharingPolicy: IOSAudioRouteSharingPolicy.defaultPolicy,
+        options: {IOSAudioSessionOption.allowBluetoothHFP, IOSAudioSessionOption.mixWithOthers},
+      );
+      expect(IOSAudioSessionConfig.fromJson(config.toJson()), config);
+    });
+
+    test('fromJson falls back to defaults and drops unknown options', () {
+      expect(IOSAudioSessionConfig.fromJson({}), const IOSAudioSessionConfig());
+      expect(
+        IOSAudioSessionConfig.fromJson({
+          'category': 'record',
+          'options': ['defaultToSpeaker', 'bogus'],
+        }),
+        const IOSAudioSessionConfig(options: {IOSAudioSessionOption.defaultToSpeaker}),
+      );
+    });
+
+    test('copyWith overrides only the given fields', () {
+      final updated = const IOSAudioSessionConfig().copyWith(category: IOSAudioSessionCategory.playAndRecord);
+      expect(updated.category, IOSAudioSessionCategory.playAndRecord);
+      expect(updated.mode, IOSAudioSessionMode.spokenAudio);
+      expect(updated.routeSharingPolicy, IOSAudioRouteSharingPolicy.longFormAudio);
+      expect(updated.options, isEmpty);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
   // ReaderTTSVoice copyWith
   // ---------------------------------------------------------------------------
   group('ReaderTTSVoice', () {
