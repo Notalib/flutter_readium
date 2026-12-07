@@ -212,7 +212,7 @@ export function makePlainAudioLocatorEnricher(
   return (locator, nav) => {
     const timed = withPlaybackTime(locator, publication, nav);
     const withProgression = withTotalProgression(timed, computeTotalProgression(timed));
-    const tocLink = findAudioTocLink(locator.href, getTime(timed.locations), flatToc);
+    const tocLink = findAudioTocLink(locator.href, getTime(timed.locations), flatToc, publication.baseURL);
     const title =
       tocLink?.title ??
       findLinkByHref(publication.readingOrder.items, locator.href)?.title ??

@@ -99,10 +99,11 @@ export function withTocHref(locator: Locator, tocHref: string | undefined): Loca
 export function findAudioTocLink(
   href: string,
   time: number | undefined,
-  flatTocItems: Link[]
+  flatTocItems: Link[],
+  baseURL?: string
 ): Link | undefined {
-  const targetPath = hrefPath(href);
-  const sameResource = flatTocItems.filter((link) => hrefPath(link.href) === targetPath);
+  const target = resourceUrl(href, baseURL);
+  const sameResource = flatTocItems.filter((link) => resourceUrl(link.href, baseURL) === target);
   let match: Link | undefined;
   for (const link of time === undefined ? [] : sameResource) {
     const i = link.href.indexOf("#");
@@ -115,10 +116,15 @@ export function findAudioTocLink(
   return match ?? sameResource[0];
 }
 
-/** Resolved path of `href`, so `./a.mp3`, `a.mp3#t=5` and percent-encoding variants compare equal. */
-function hrefPath(href: string): string {
+/**
+ * `href` resolved against the publication base URL, without its fragment, so `./a.mp3`,
+ * `a.mp3#t=5` and an absolute URL to the same file compare equal, while different queries don't.
+ */
+function resourceUrl(href: string, baseURL: string | undefined): string {
   try {
-    return new URL(href, "http://localhost").pathname;
+    const url = new URL(href, new URL(baseURL ?? "", "http://localhost/"));
+    url.hash = "";
+    return url.href;
   } catch {
     return stripFragment(href);
   }
