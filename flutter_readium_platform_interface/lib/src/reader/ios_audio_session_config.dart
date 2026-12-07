@@ -15,9 +15,6 @@ enum IOSAudioSessionCategory {
 
   /// The `AVAudioSession.Category` name sent to iOS.
   final String value;
-
-  static IOSAudioSessionCategory? fromValue(Object? value) =>
-      IOSAudioSessionCategory.values.where((e) => e.value == value).firstOrNull;
 }
 
 /// `AVAudioSession.Mode` values offered by [IOSAudioSessionConfig].
@@ -39,9 +36,6 @@ enum IOSAudioSessionMode {
 
   /// The `AVAudioSession.Mode` name sent to iOS.
   final String value;
-
-  static IOSAudioSessionMode? fromValue(Object? value) =>
-      IOSAudioSessionMode.values.where((e) => e.value == value).firstOrNull;
 }
 
 /// `AVAudioSession.RouteSharingPolicy` values offered by [IOSAudioSessionConfig].
@@ -57,9 +51,6 @@ enum IOSAudioRouteSharingPolicy {
 
   /// The `AVAudioSession.RouteSharingPolicy` name sent to iOS.
   final String value;
-
-  static IOSAudioRouteSharingPolicy? fromValue(Object? value) =>
-      IOSAudioRouteSharingPolicy.values.where((e) => e.value == value).firstOrNull;
 }
 
 /// `AVAudioSession.CategoryOptions` values offered by [IOSAudioSessionConfig].
@@ -90,9 +81,6 @@ enum IOSAudioSessionOption {
 
   /// The `AVAudioSession.CategoryOptions` name sent to iOS.
   final String value;
-
-  static IOSAudioSessionOption? fromValue(Object? value) =>
-      IOSAudioSessionOption.values.where((e) => e.value == value).firstOrNull;
 }
 
 /// The iOS `AVAudioSession` configuration Readium applies when audiobook or TTS playback
@@ -115,16 +103,6 @@ class IOSAudioSessionConfig with Equatable {
     this.routeSharingPolicy = IOSAudioRouteSharingPolicy.longFormAudio,
     this.options = const {},
   });
-
-  factory IOSAudioSessionConfig.fromJson(Map<String, dynamic> json) => IOSAudioSessionConfig(
-    category: IOSAudioSessionCategory.fromValue(json['category']) ?? IOSAudioSessionCategory.playback,
-    mode: IOSAudioSessionMode.fromValue(json['mode']) ?? IOSAudioSessionMode.spokenAudio,
-    routeSharingPolicy:
-        IOSAudioRouteSharingPolicy.fromValue(json['routeSharingPolicy']) ?? IOSAudioRouteSharingPolicy.longFormAudio,
-    options: {
-      for (final option in json['options'] as List? ?? const []) ?IOSAudioSessionOption.fromValue(option),
-    },
-  );
 
   final IOSAudioSessionCategory category;
   final IOSAudioSessionMode mode;

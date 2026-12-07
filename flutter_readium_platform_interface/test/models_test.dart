@@ -994,27 +994,6 @@ void main() {
       });
     });
 
-    test('fromJson round-trips toJson', () {
-      const config = IOSAudioSessionConfig(
-        category: IOSAudioSessionCategory.playAndRecord,
-        mode: IOSAudioSessionMode.voiceChat,
-        routeSharingPolicy: IOSAudioRouteSharingPolicy.defaultPolicy,
-        options: {IOSAudioSessionOption.allowBluetoothHFP, IOSAudioSessionOption.mixWithOthers},
-      );
-      expect(IOSAudioSessionConfig.fromJson(config.toJson()), config);
-    });
-
-    test('fromJson falls back to defaults and drops unknown options', () {
-      expect(IOSAudioSessionConfig.fromJson({}), const IOSAudioSessionConfig());
-      expect(
-        IOSAudioSessionConfig.fromJson({
-          'category': 'record',
-          'options': ['defaultToSpeaker', 'bogus'],
-        }),
-        const IOSAudioSessionConfig(options: {IOSAudioSessionOption.defaultToSpeaker}),
-      );
-    });
-
     test('copyWith overrides only the given fields', () {
       final updated = const IOSAudioSessionConfig().copyWith(category: IOSAudioSessionCategory.playAndRecord);
       expect(updated.category, IOSAudioSessionCategory.playAndRecord);
