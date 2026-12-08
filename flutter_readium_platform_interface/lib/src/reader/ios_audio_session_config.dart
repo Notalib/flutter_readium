@@ -44,7 +44,7 @@ enum IOSAudioRouteSharingPolicy {
   defaultPolicy('default'),
 
   /// `.longFormAudio`: Readium's default. iOS accepts it only with
-  /// [IOSAudioSessionCategory.playback].
+  /// [IOSAudioSessionCategory.playback], so other categories use [defaultPolicy].
   longFormAudio('longFormAudio');
 
   const IOSAudioRouteSharingPolicy(this.value);

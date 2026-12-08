@@ -55,7 +55,9 @@ enum IOSAudioSessionConfig {
     return AudioSession.Configuration(
       category: category,
       mode: mode,
-      routeSharingPolicy: policy,
+      // iOS rejects `.longFormAudio` with any category but `.playback`, so the session would
+      // never activate.
+      routeSharingPolicy: category == .playback ? policy : .default,
       options: options
     )
   }

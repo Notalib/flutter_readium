@@ -245,6 +245,15 @@ final class IOSAudioSessionConfigTests: XCTestCase {
     XCTAssertEqual(config.routeSharingPolicy, .default)
     XCTAssertEqual(config.options, [.defaultToSpeaker, .allowBluetoothA2DP, AVAudioSession.CategoryOptions(rawValue: 0x4)])
   }
+
+  func testLongFormAudioFallsBackToDefaultWithoutPlayback() {
+    let config = IOSAudioSessionConfig.fromMap([
+      "category": "playAndRecord",
+      "routeSharingPolicy": "longFormAudio",
+    ])
+    XCTAssertEqual(config.routeSharingPolicy, .default)
+    XCTAssertEqual(IOSAudioSessionConfig.fromMap(["category": "playback"]).routeSharingPolicy, .longFormAudio)
+  }
 }
 
 final class BackgroundPlaybackGapTests: XCTestCase {

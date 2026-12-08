@@ -35,7 +35,7 @@ Call it before opening a publication. Navigators keep the configuration they wer
 
 - **Give every audio plugin the same values.** The session is shared, so whichever component sets it last wins. If a wake-word or speech plugin also configures the session, pass it the same category, mode and options.
 - **Readium applies the configuration when playback starts**, and again when playback resumes after a pause in the background. It deactivates the session when the publication closes or when playback is paused in the background.
-- **`.longFormAudio` only works with `.playback`.** Use `defaultPolicy` with `playAndRecord`. iOS rejects an invalid combination, and Readium only logs the error (`Failed to start the audio session`), so the previous session settings stay in place.
+- **`.longFormAudio` only works with `.playback`.** With any other category the plugin uses `defaultPolicy` instead, because iOS would reject the combination and the session would never activate.
 - **`playAndRecord` plays through the earpiece** unless `defaultToSpeaker` is set.
 - **Bluetooth:** `allowBluetoothA2DP` keeps headphone playback at full quality while the phone's microphone records. `allowBluetoothHFP` lets the headset's microphone be used, but switches the headset to low-quality call audio.
 - **`mixWithOthers` turns off the lock-screen controls.** A mixable session does not become the Now Playing app, so lock-screen and Control Center controls stop working for the book.
