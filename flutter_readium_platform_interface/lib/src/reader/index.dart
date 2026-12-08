@@ -10,6 +10,7 @@ export 'reader_internal_link.dart';
 export 'reader_pdf_preferences.dart';
 export 'reader_selection.dart';
 export 'reader_tts_preferences.dart';
+export 'reader_tts_synthesizer.dart';
 export 'reader_tts_voice.dart';
 export 'reader_tts_voice_utils.dart';
 export 'reader_widget_interface.dart';

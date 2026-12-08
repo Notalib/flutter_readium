@@ -60,6 +60,7 @@ await FlutterReadium().applyDecorations('highlights', []);
 | `ttsGetAvailableVoices()` | List all available voices |
 | `ttsSetVoice(id, language)` | Set a specific voice; `language` scopes it to a content language |
 | `setDecorationStyle(utterance, range)` | Set decoration styles for TTS highlighting |
+| `ttsSetExternalEngine(synthesizer)` | Play the audio of each utterance from `synthesizer` instead of the platform engine; `null` restores it. iOS and Android. See [custom-tts-engine.md](../guides/custom-tts-engine.md) |
 
 Available voices include the platform identifier, name, language, network status, gender and quality. When Readium Speech recognizes a voice, it provides a friendly `label`. Platform-reported `male` or `female` gender is preserved; a missing, `null`, or `unspecified` gender uses catalog gender when available, otherwise it remains `unspecified`. Platform-reported quality is preserved; when missing, it falls back to the highest quality listed by Readium Speech, which may describe a different variant. `label` is `null` when no match is found. Readium Speech `veryHigh` maps to `TTSVoiceQuality.highest`.
 

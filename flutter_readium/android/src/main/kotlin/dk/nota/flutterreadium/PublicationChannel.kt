@@ -4,6 +4,7 @@ package dk.nota.flutterreadium
 
 import dk.nota.flutterreadium.models.TextSearchResult
 import dk.nota.flutterreadium.navigators.AudioRecoveryPolicy
+import dk.nota.flutterreadium.navigators.ExternalTtsBridge
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.CoroutineScope
@@ -168,6 +169,11 @@ internal class PublicationMethodCallHandler : MethodChannel.MethodCallHandler {
                 val ttsPrefs =
                     FlutterTtsPreferences.fromMap(args, ReadiumReader.ttsGetAvailableVoices())
                 return ttsEnable(ttsPrefs)
+            }
+
+            "ttsSetExternalEngine" -> {
+                ExternalTtsBridge.enabled = arguments as? Boolean ?: false
+                return Try.success(null)
             }
 
             "ttsSetPreferences" -> {

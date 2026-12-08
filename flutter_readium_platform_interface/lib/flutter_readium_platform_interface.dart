@@ -199,6 +199,11 @@ abstract class FlutterReadiumPlatform extends PlatformInterface {
   /// Change the TTS preferences such as speed, pitch, and volume.
   Future<void> ttsSetPreferences(TTSPreferences preferences) =>
       throw UnimplementedError('ttsSetPreferences() has not been implemented');
+
+  /// Plays TTS with audio from [synthesizer] instead of the platform speech engine, or restores the platform engine
+  /// when [synthesizer] is null. Applies to the TTS sessions started by the next [ttsEnable].
+  Future<void> ttsSetExternalEngine(ReaderTTSSynthesizer? synthesizer) =>
+      throw UnimplementedError('ttsSetExternalEngine() has not been implemented');
   // TTS API - END
 
   /// Toggles narration↔visual sync for the current publication.

@@ -28,6 +28,7 @@ import org.readium.navigator.media.tts.TtsNavigator
 import org.readium.navigator.media.tts.TtsNavigator.Listener
 import org.readium.navigator.media.tts.TtsNavigatorFactory
 import org.readium.navigator.media.tts.android.AndroidTtsEngine
+import org.readium.navigator.media.tts.android.AndroidTtsEngineProvider
 import org.readium.navigator.media.tts.android.AndroidTtsPreferences
 import org.readium.navigator.media.tts.android.AndroidTtsSettings
 import org.readium.r2.navigator.Decoration
@@ -83,6 +84,10 @@ class TTSNavigator(
             TtsNavigatorFactory(
                 ReadiumReader.application,
                 publication,
+                ttsEngineProvider =
+                    AndroidTtsEngineProvider(ReadiumReader.application).let {
+                        if (ExternalTtsBridge.enabled) ExternalTtsEngineProvider(it) else it
+                    },
                 tokenizerFactory = { language ->
                     DefaultTextContentTokenizer(unit = TextUnit.Sentence, language = language)
                 },

@@ -135,6 +135,9 @@ class MockFlutterReadiumPlatform with MockPlatformInterfaceMixin implements Flut
   Future<void> ttsSetPreferences(TTSPreferences preferences) async {}
 
   @override
+  Future<void> ttsSetExternalEngine(ReaderTTSSynthesizer? synthesizer) async {}
+
+  @override
   Future<List<ReaderTTSVoice>> ttsGetAvailableVoices() async => [];
 
   @override
