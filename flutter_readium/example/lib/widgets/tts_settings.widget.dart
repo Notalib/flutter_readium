@@ -143,11 +143,13 @@ class _VoiceDropdown extends StatelessWidget {
 
     final selected = state.voicesByLanguage[language];
     final selectedVoice = voices.firstWhereOrNull((v) => v.identifier == selected);
+    // Web marks the voice it reads with when none is chosen; see `ReaderTTSVoice.active`.
+    final defaultVoice = matchingVoices.firstWhereOrNull((v) => v.active == true);
 
     return DropdownButton<ReaderTTSVoice>(
       key: ValueKey('tts_voice_selector_${sanitizeForKey(language ?? 'default')}'),
       value: selectedVoice,
-      hint: const Text('Select voice'),
+      hint: Text(defaultVoice != null ? '${defaultVoice.name} (default)' : 'Select voice'),
       onChanged: (voice) {
         if (voice != null) {
           ttsSettingsBloc.add(ChangeVoiceForLanguage(language, voice.identifier));

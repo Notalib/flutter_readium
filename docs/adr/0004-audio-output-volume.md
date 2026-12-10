@@ -1,4 +1,4 @@
-# ADR 0003: Audio output volume for app-driven fades
+# ADR 0004: Audio output volume for app-driven fades
 
 - **Status:** Proposed
 - **Date:** 2026-12-04

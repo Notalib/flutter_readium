@@ -156,7 +156,7 @@ data class FlutterMediaOverlay(
                     val index =
                         tree.boundaryOwner(item.textId, owner.fragment, links.map { it.href.resolve().fragment ?: "" })
                             ?: return@map item
-                    item.copy(title = links[index].title ?: "", tocHref = links[index].href.resolve())
+                    item.copy(title = links[index].title ?: item.title, tocHref = links[index].href.resolve())
                 },
         )
     }
@@ -166,7 +166,7 @@ data class FlutterMediaOverlay(
             items =
                 items.map { item ->
                     val match = toc.firstOrNull { item.tocHref?.isEquivalent(it.href.resolve()) == true }
-                    if (match == null) item else item.copy(title = match.title ?: "", tocHref = match.href.resolve())
+                    if (match == null) item else item.copy(title = match.title ?: item.title, tocHref = match.href.resolve())
                 },
         )
 

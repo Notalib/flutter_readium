@@ -330,12 +330,12 @@ private fun Publication.enrichOverlaysWithToc(overlays: List<FlutterMediaOverlay
         return when {
             match != null -> {
                 lastTocMatch = match
-                copy(title = match.second.title ?: "", tocHref = match.second.href.resolve())
+                copy(title = match.second.title ?: title, tocHref = match.second.href.resolve())
             }
 
             lastTocMatch != null && lastTocMatch!!.first.substringBefore("#") == textFile -> {
                 copy(
-                    title = lastTocMatch!!.second.title ?: "",
+                    title = lastTocMatch!!.second.title ?: title,
                     tocHref = lastTocMatch!!.second.href.resolve(),
                 )
             }

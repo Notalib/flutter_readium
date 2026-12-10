@@ -74,7 +74,7 @@ Available voices include the platform identifier, name, language, network status
 | `audioSeekBy(offset)` | Seek by a Duration offset rounded to whole seconds (positive = forwards, negative = backwards) |
 | `audioSetVolume(volume)` | Set the audio and media-overlay volume, 0.0–1.0 (clamped). Not a preference: it applies at once, also before playback starts, and is kept across publications. No effect on TTS. |
 
-`audioSetVolume` has no side effects beyond the volume, so apps can call it many times a second to build a fade. The plugin never restores the volume itself; an app that fades out must set it back before playback resumes, also when the lock screen or a headset resumes it. Design and alternatives: [ADR 0003](../adr/0003-audio-output-volume.md).
+`audioSetVolume` has no side effects beyond the volume, so apps can call it many times a second to build a fade. The plugin never restores the volume itself; an app that fades out must set it back before playback resumes, also when the lock screen or a headset resumes it. Design and alternatives: [ADR 0004](../adr/0004-audio-output-volume.md).
 
 ```dart
 await reader.audioSetVolume(0.3); // the first sound of the next audiobook is already at 0.3

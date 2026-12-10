@@ -237,7 +237,7 @@ public class PDFReaderView: NSObject, FlutterPlatformView, ReadiumReaderView, PD
           .filter { $0.0 <= position }
           .max(by: { $0.0 < $1.0 })?.1
         if let entry = tocEntry {
-          resultLocator.title = entry.title
+          resultLocator.title = entry.title ?? resultLocator.title
           resultLocator.locations.otherLocations["tocHref"] = .string(entry.href)
         }
       }
