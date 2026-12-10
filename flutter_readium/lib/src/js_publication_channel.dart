@@ -42,6 +42,7 @@ extension type ReadiumReader._(JSObject _) implements JSObject {
   external JSBoolean goToProgression(JSNumber progression);
   external void setNarrationSyncEnabled(JSBoolean enabled);
   external void setAudioPreferences(JSString preferencesJson);
+  external void setAudioVolume(JSNumber volume);
   external JSPromise<JSString> ttsGetAvailableVoices();
   external JSPromise<JSAny?> ttsEnable(
     JSString prefsJson,
@@ -302,6 +303,10 @@ class JsPublicationChannel {
 
   static void setAudioPreferences(String preferencesJson) {
     _guardJsCall(() => _readiumReader.setAudioPreferences(preferencesJson.toJS));
+  }
+
+  static void audioSetVolume(double volume) {
+    _guardJsCall(() => _readiumReader.setAudioVolume(volume.toJS));
   }
 
   static Future<String> ttsGetAvailableVoices() async {

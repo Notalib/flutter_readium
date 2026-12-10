@@ -10,7 +10,6 @@ class AudioPreferences with Equatable implements JSONable {
   factory AudioPreferences.fromJson(Map<String, dynamic> json) {
     final jsonObject = Map<String, dynamic>.of(json);
 
-    final volume = jsonObject.optNullableDouble('volume', remove: true);
     final speed = jsonObject.optNullableDouble('speed', remove: true);
     final pitch = jsonObject.optNullableDouble('pitch', remove: true);
     final seekInterval = jsonObject.optNullableDouble(
@@ -51,7 +50,6 @@ class AudioPreferences with Equatable implements JSONable {
       }
     }
     return AudioPreferences(
-      volume: volume,
       speed: speed,
       pitch: pitch,
       seekInterval: seekInterval,
@@ -64,7 +62,6 @@ class AudioPreferences with Equatable implements JSONable {
   }
 
   const AudioPreferences({
-    this.volume,
     this.speed,
     this.pitch,
     this.seekInterval,
@@ -74,9 +71,6 @@ class AudioPreferences with Equatable implements JSONable {
     this.controlPanelTimebase,
     this.updateIntervalSecs,
   });
-
-  /// The volume for audio playback.
-  final double? volume;
 
   /// The speech rate (speed) for text-to-speech. A value of 1.0 is the normal speed, less than 1.0 is slower, and greater than 1.0 is faster.
   final double? speed;
@@ -96,7 +90,8 @@ class AudioPreferences with Equatable implements JSONable {
   /// This may be used to enable features like chapter skipping or seeking to specific timestamps.
   final bool? allowExternalSeeking;
 
-  /// The interval in seconds for updating the audio playback position. This is used to determine how frequently the app should update the UI or perform other actions based on the current playback position.
+  /// Seconds between playback position updates. Defaults to 0.2 on all platforms. iOS and Android
+  /// read it when audio is enabled; web also applies later changes.
   final double? updateIntervalSecs;
 
   /// The type of information to display on the control panel during audio playback.
@@ -107,7 +102,6 @@ class AudioPreferences with Equatable implements JSONable {
 
   @override
   Map<String, dynamic> toJson() => {
-    'volume': volume,
     'speed': speed,
     'pitch': pitch,
     'seekInterval': seekInterval,
@@ -120,7 +114,6 @@ class AudioPreferences with Equatable implements JSONable {
 
   @override
   List<Object?> get props => [
-    volume,
     speed,
     pitch,
     seekInterval,
@@ -132,7 +125,6 @@ class AudioPreferences with Equatable implements JSONable {
   ];
 
   AudioPreferences copyWith({
-    Object? volume = unset,
     Object? speed = unset,
     Object? pitch = unset,
     Object? seekInterval = unset,
@@ -142,7 +134,6 @@ class AudioPreferences with Equatable implements JSONable {
     Object? controlPanelInfoType = unset,
     Object? controlPanelTimebase = unset,
   }) => AudioPreferences(
-    volume: identical(volume, unset) ? this.volume : (volume as double?)!,
     speed: identical(speed, unset) ? this.speed : (speed as double?)!,
     pitch: identical(pitch, unset) ? this.pitch : (pitch as double?)!,
     seekInterval: identical(seekInterval, unset) ? this.seekInterval : (seekInterval as double?)!,

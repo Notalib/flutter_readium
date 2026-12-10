@@ -1,0 +1,3 @@
+**A pause now holds across an audio track change and during stream recovery.**
+iOS and web resumed playback when the app paused while the next track was loading, and Android resumed it when the app paused during a retry after a network error.
+Web also no longer reports a pause at the end of each track before playing the next one, so it reports playing straight through a track change like iOS and Android.

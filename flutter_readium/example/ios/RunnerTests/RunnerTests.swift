@@ -288,6 +288,61 @@ final class ReadiumAVPlayerLookupTests: XCTestCase {
   }
 }
 
+@MainActor
+final class AudioOutputVolumeTests: XCTestCase {
+  override func tearDown() {
+    FlutterAudioNavigator.outputVolume = 1.0
+    super.tearDown()
+  }
+
+  private func makeNavigator() async throws -> FlutterAudioNavigator {
+    let navigator = FlutterAudioNavigator(
+      publication: Publication(manifest: Manifest(
+        metadata: Metadata(title: "Audiobook"),
+        readingOrder: [Link(href: "track1.mp3", mediaType: .mp3)])),
+      preferences: FlutterAudioPreferences(),
+      initialLocator: nil)
+    try await navigator.initNavigator()
+    return navigator
+  }
+
+  private func playerVolume(_ navigator: FlutterAudioNavigator) -> Float? {
+    navigator._audioNavigator.flatMap(readiumAVPlayer(in:))?.volume
+  }
+
+  func testNewNavigatorStartsAtTheOutputVolume() async throws {
+    FlutterAudioNavigator.setOutputVolume(0.3, on: nil)
+
+    let navigator = try await makeNavigator()
+
+    XCTAssertEqual(playerVolume(navigator), 0.3)
+  }
+
+  func testSetOutputVolumeWritesTheCurrentPlayer() async throws {
+    let navigator = try await makeNavigator()
+
+    FlutterAudioNavigator.setOutputVolume(0.25, on: navigator)
+
+    XCTAssertEqual(playerVolume(navigator), 0.25)
+  }
+
+  func testSettingPreferencesKeepsTheOutputVolume() async throws {
+    let navigator = try await makeNavigator()
+    FlutterAudioNavigator.setOutputVolume(0.4, on: navigator)
+
+    navigator.setAudioPreferences(FlutterAudioPreferences(rate: 1.5))
+
+    XCTAssertEqual(playerVolume(navigator), 0.4)
+  }
+
+  // The navigator advances itself so a pause made while the next resource loads holds.
+  func testNavigatorTakesOverAdvancingToTheNextResource() async throws {
+    let navigator = try await makeNavigator()
+
+    XCTAssertFalse(navigator.navigator(navigator._audioNavigator!, shouldPlayNextResource: MediaPlaybackInfo()))
+  }
+}
+
 final class AudioResourceLoadingWatchdogTests: XCTestCase {
   func testWatchesExactlyWhilePlaybackIsIntended() {
     XCTAssertFalse(shouldWatchForResourceLoading(playbackIntent: false))

@@ -109,18 +109,19 @@ await reader.ttsSetPreferences(TTSPreferences(speed: 1.3));
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `volume` | `double?` | Playback volume. |
 | `speed` | `double?` | Playback speed multiplier (1.0 = normal). |
 | `pitch` | `double?` | Pitch multiplier (1.0 = normal). |
 | `seekInterval` | `double?` | Interval in seconds skipped by `goForward` / `goBackward`. |
 | `allowExternalSeeking` | `bool?` | Allow seeking from the system's media controls (iOS Control Center / lock screen, Android notification). When `false`, the seek bar in those surfaces is read-only. |
-| `updateIntervalSecs` | `double?` | How often (in seconds) the plugin should emit playback position updates. |
+| `updateIntervalSecs` | `double?` | Seconds between playback position updates. Defaults to 0.2 on all platforms. iOS and Android read it when audio is enabled; web also applies later changes. |
 | `controlPanelInfoType` | `ControlPanelInfoType?` | What metadata to display in the system control panel. See [ControlPanelInfoType](#controlpanelinfotype). |
 | `controlPanelTimebase` | `ControlPanelTimebase?` | Timeline basis used by system media controls. See [ControlPanelTimebase](#controlpaneltimebase). If an unknown serialized value is parsed, it falls back to `chapter`. |
 
 ```dart
 await reader.audioSetPreferences(AudioPreferences(speed: 1.5, seekInterval: 30));
 ```
+
+Volume is not a preference; set it with [`audioSetVolume`](./flutter-readium.md#audio).
 
 ### ControlPanelInfoType
 

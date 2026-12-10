@@ -12,21 +12,22 @@ private const val DEFAULT_CONTROL_PANEL_TIMEBASE_STRING = "chapter"
  */
 @Serializable
 data class FlutterAudioPreferences(
-    val volume: Double? = null,
     val pitch: Double? = null,
     val speed: Double? = null,
     val seekInterval: Double = 30.0,
     val allowExternalSeeking: Boolean = true,
+    /** Seconds between position updates. Read when the navigator is created. */
+    val updateIntervalSecs: Double? = null,
     val controlPanelInfoType: ControlPanelInfoType? = ControlPanelInfoType.STANDARD,
     val controlPanelTimebase: ControlPanelTimebase? = ControlPanelTimebase.CHAPTER,
 ) : Configurable.Preferences<FlutterAudioPreferences> {
     override fun plus(other: FlutterAudioPreferences): FlutterAudioPreferences =
         FlutterAudioPreferences(
-            volume = other.volume ?: volume,
             pitch = other.pitch ?: pitch,
             speed = other.speed ?: speed,
             seekInterval = other.seekInterval,
             allowExternalSeeking = other.allowExternalSeeking,
+            updateIntervalSecs = other.updateIntervalSecs ?: updateIntervalSecs,
             controlPanelInfoType = other.controlPanelInfoType,
             controlPanelTimebase = other.controlPanelTimebase,
         )
@@ -51,11 +52,11 @@ data class FlutterAudioPreferences(
          */
         fun fromJSON(jsonObject: JSONObject): FlutterAudioPreferences =
             FlutterAudioPreferences(
-                volume = jsonObject.getDouble("volume"),
                 pitch = jsonObject.getDouble("pitch"),
                 speed = jsonObject.getDouble("speed"),
                 seekInterval = jsonObject.getDouble("seekInterval"),
                 allowExternalSeeking = jsonObject.getBoolean("allowExternalSeeking"),
+                updateIntervalSecs = jsonObject.optDouble("updateIntervalSecs").takeUnless { it.isNaN() },
                 controlPanelInfoType = ControlPanelInfoType.fromString(jsonObject.getString("controlPanelInfoType")),
                 controlPanelTimebase =
                     ControlPanelTimebase.fromString(
@@ -68,11 +69,11 @@ data class FlutterAudioPreferences(
          */
         fun toJSON(preferences: FlutterAudioPreferences): JSONObject {
             val jsonObject = JSONObject()
-            jsonObject.put("volume", preferences.volume)
             jsonObject.put("pitch", preferences.pitch)
             jsonObject.put("speed", preferences.speed)
             jsonObject.put("seekInterval", preferences.seekInterval)
             jsonObject.put("allowExternalSeeking", preferences.allowExternalSeeking)
+            jsonObject.put("updateIntervalSecs", preferences.updateIntervalSecs)
             jsonObject.put("controlPanelInfoType", preferences.controlPanelInfoType?.toString())
             jsonObject.put("controlPanelTimebase", preferences.controlPanelTimebase?.let(ControlPanelTimebase::toString))
             return jsonObject
@@ -83,11 +84,11 @@ data class FlutterAudioPreferences(
          */
         fun fromMap(prefs: Map<*, *>): FlutterAudioPreferences =
             FlutterAudioPreferences(
-                volume = prefs["volume"] as? Double ?: 1.0,
                 pitch = prefs["pitch"] as? Double ?: 1.0,
                 speed = prefs["speed"] as? Double ?: 1.0,
                 seekInterval = prefs["seekInterval"] as? Double ?: 30.0,
                 allowExternalSeeking = prefs["allowExternalSeeking"] as? Boolean ?: true,
+                updateIntervalSecs = (prefs["updateIntervalSecs"] as? Number)?.toDouble(),
                 // TODO: Not sure if this is correct
                 controlPanelInfoType = ControlPanelInfoType.fromString(prefs["controlPanelInfoType"] as? String ?: "standard"),
                 controlPanelTimebase =

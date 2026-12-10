@@ -587,6 +587,12 @@ void main() {
       expect(prefs.controlPanelTimebase, isNull);
     });
 
+    test('AudioPreferences has no volume; volume is set with audioSetVolume', () {
+      final prefs = AudioPreferences.fromJson({'volume': 0.5, 'speed': 1.0});
+
+      expect(prefs.toJson().containsKey('volume'), isFalse);
+    });
+
     test('AudioPreferences.fromJson defaults invalid value to chapter', () {
       final prefs = AudioPreferences.fromJson({
         'controlPanelTimebase': 'invalid_value',

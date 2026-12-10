@@ -85,7 +85,7 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
       publication: publication,
       initialLocation: initialLocation,
       config: AudioNavigator.Configuration(
-        preferences: AudioPreferences(fromFlutterPrefs: _preferences),
+        preferences: AudioPreferences(fromFlutterPrefs: _preferences, volume: Self.outputVolume),
         playbackRefreshInterval: _preferences.updateIntervalSecs,
       ),
       // Keeps the AVAudioSession active through automatic pauses in the background; see
@@ -501,8 +501,16 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
       Log.navigator.debug("Resource \(info.resourceIndex) finished, advancing to next resource")
       // The player is stopped until the next resource has loaded.
       _backgroundHold.hold(resourceIndex: info.resourceIndex, time: info.time)
+      // The toolkit's own advance calls play() once the next resource has loaded, which
+      // undoes a pause() made while it loads. Advance here and play only if still intended.
+      Task { @MainActor [weak self] in
+        guard let navigator = self?._audioNavigator, await navigator.goForward() else { return }
+        if self?._playbackIntent == true {
+          navigator.play()
+        }
+      }
     }
-    return true
+    return false
   }
 
   public func navigator(_ navigator: any ReadiumNavigator.Navigator, presentError error: ReadiumNavigator.NavigatorError) {
@@ -515,6 +523,27 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
   }
 
   // MARK: AudioNavigator specific API
+
+  /// Output volume (0–1) for every audio navigator, kept across publications and rebuilds.
+  /// New navigators start with it, so the first sound already has this volume.
+  @MainActor static var outputVolume: Double = 1.0
+  @MainActor private static var volumeWarningLogged = false
+
+  /// Sets the output volume and writes it to the current player directly. Unlike
+  /// `submitPreferences`, this has no other side effects, so it suits fades.
+  @MainActor
+  static func setOutputVolume(_ volume: Double, on navigator: FlutterAudioNavigator?) {
+    outputVolume = volume
+    guard let audioNavigator = navigator?._audioNavigator else { return }
+    guard let player = readiumAVPlayer(in: audioNavigator) else {
+      if !volumeWarningLogged {
+        volumeWarningLogged = true
+        Log.navigator.warn("Toolkit AVPlayer not found; audioSetVolume only applies to new navigators")
+      }
+      return
+    }
+    player.volume = Float(volume)
+  }
 
   @MainActor
   func setAudioPreferences(_ preferences: FlutterAudioPreferences) {
@@ -530,7 +559,7 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
     }
 
     /// Update the Audio Navigator.
-    self._audioNavigator?.submitPreferences(AudioPreferences(fromFlutterPrefs: preferences))
+    self._audioNavigator?.submitPreferences(AudioPreferences(fromFlutterPrefs: preferences, volume: Self.outputVolume))
     /// Update the CommandCenter controls.
     self._nowPlayingUpdater.setupCommandCenterControls(
       preferredIntervals: [_preferences.seekInterval],

@@ -566,6 +566,18 @@ public class FlutterReadiumPlugin: NSObject, FlutterPlugin, ReadiumShared.Warnin
           result(nil)
         }
       }
+    case "audioSetVolume":
+      guard let args = call.arguments as? [String: Any],
+            let volume = args["volume"] as? Double else {
+        return result(FlutterError.init(
+          code: "InvalidArgument",
+          message: "Invalid parameters to audioSetVolume: \(call.arguments.debugDescription)",
+          details: nil))
+      }
+      Task { @MainActor in
+        FlutterAudioNavigator.setOutputVolume(volume, on: self.timebasedNavigator as? FlutterAudioNavigator)
+        result(nil)
+      }
     case "audioSeekBy":
       Task { @MainActor in
         guard let seekOffset = call.arguments as? Double else {

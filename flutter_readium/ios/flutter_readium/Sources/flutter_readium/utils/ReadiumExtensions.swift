@@ -636,9 +636,10 @@ extension EPUBPreferences {
 
 // Map our extended AudioPreferences to Readium version.
 extension AudioPreferences {
-  public init(fromFlutterPrefs prefs: FlutterAudioPreferences) {
+  /// Volume is not a Flutter preference; it is set with `audioSetVolume`, see `FlutterAudioNavigator.outputVolume`.
+  public init(fromFlutterPrefs prefs: FlutterAudioPreferences, volume: Double) {
     self.init(
-      volume: prefs.volume,
+      volume: volume,
       speed: prefs.speed,
     )
   }

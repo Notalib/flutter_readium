@@ -15,6 +15,7 @@ import {
   buildStatePayload,
   isPlayingOrResuming,
   pauseForUser,
+  resumePlayback,
   seekAudioAndResume,
   SeekableAudioNavigator,
   setResuming,
@@ -579,5 +580,14 @@ describe("seekAudioAndResume", () => {
     };
     await seekAudioAndResume(nav, loc(), true);
     expect(nav.calls).toEqual(["go", "pause", "play"]);
+  });
+
+  it("a plain play request also resets a stale isPlaying", () => {
+    // Navigator 2.19: during a seek's load, isPlaying shows the load's pending play, so
+    // pauseForUser's re-check misses the engine flag that a late play() set.
+    const nav = recordingNav({ isPlaying: true });
+    resumePlayback(nav);
+    expect(nav.calls).toEqual(["pause", "play"]);
+    expect(isPlayingOrResuming(nav)).toBe(true);
   });
 });

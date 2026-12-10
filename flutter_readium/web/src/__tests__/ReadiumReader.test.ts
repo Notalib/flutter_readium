@@ -275,14 +275,14 @@ describe("audio stop lifecycle", () => {
       // Every production assignment site stamps the navigator's publication;
       // the retry rebuild is keyed on that identity.
       (reader as any)._audioNavPublication = publication;
-      (reader as any)._activeAudioPreferencesJson = '{"volume":0.5}';
+      (reader as any)._activeAudioPreferencesJson = '{"speed":1.5}';
 
       reader.play();
 
       expect(retryAfterFailure).toHaveBeenCalledTimes(1);
       expect(recreate).toHaveBeenCalledTimes(1);
       expect(recreate.mock.calls[0][0]).toBe(locator);
-      expect(recreate.mock.calls[0][1]).toBe('{"volume":0.5}');
+      expect(recreate.mock.calls[0][1]).toBe('{"speed":1.5}');
       expect((reader as any)._audioNav).toBe(rebuiltNav);
       expect(rebuiltNav.play).toHaveBeenCalledTimes(1);
     });
@@ -505,7 +505,7 @@ describe("active Sync Narration navigation", () => {
     ])})]), allLinks: [new Link({href: "chap.mp3", type: "audio/mpeg"})],
       manifest: {links: new Links(bothFormats ? [guidedNavigationLink] : [])} };
     const currentLocator = new Locator({href: "chap.mp3", type: "audio/mpeg", locations: new LocatorLocations({fragments: ["t=12"]})});
-    const nav = {currentLocator, currentTime: 12, isPlaying: true, go: jest.fn(), play: jest.fn()};
+    const nav = {currentLocator, currentTime: 12, isPlaying: true, go: jest.fn(), play: jest.fn(), pause: jest.fn()};
     const seek = jest.spyOn(reader as any, "_seekAudioAndResume").mockResolvedValue(undefined);
     Object.assign(reader as any, {_audioNav: nav, _audioNavPublication: publication,
       _publication: {readingOrder: new Links([])}, _hasSyncNarration: false, _hasGuidedNavigation: true,

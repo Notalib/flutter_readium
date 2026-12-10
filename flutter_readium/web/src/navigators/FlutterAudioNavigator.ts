@@ -344,9 +344,14 @@ function pauseIfPlaying(nav: SeekableAudioNavigator): void {
   resuming.delete(nav);
 }
 
-// A play() that resolves after a pause and a track change still sets isPlaying upstream, while the
-// element stays paused. Upstream play() then returns early, so reset the flag with a pause first.
-function resume(nav: SeekableAudioNavigator): void {
+/**
+ * Starts playback for a play() or resume() request. Upstream's engine sets its playing flag when
+ * an element play() resolves, even after a pause or a track change in between, so the element can
+ * stay paused while the flag says playing. Upstream play() then returns early, so reset the flag
+ * with a pause first. pauseForUser's re-check can miss it: while a track loads, `isPlaying`
+ * reports the load's pending play instead of the engine flag.
+ */
+export function resumePlayback(nav: SeekableAudioNavigator): void {
   if (nav.isPlaying) nav.pause();
   resuming.add(nav);
   nav.play();
@@ -393,7 +398,7 @@ export function seekAudioAndResume(
   if (isAlreadyAtPosition(nav, audioLocator)) {
     log.debug("seekAudioAndResume: already at target", audioLocator.href, audioLocator.locations?.fragments?.[0] ?? "");
     if (resumePlaying) {
-      resume(nav); // pauses first, which forces a paused→playing transition
+      resumePlayback(nav); // pauses first, which forces a paused→playing transition
     }
     return Promise.resolve();
   }
@@ -414,7 +419,7 @@ export function seekAudioAndResume(
     }
     if (restartTrack) nav.seek(0);
     log.debug("seekAudioAndResume: seek completed", audioLocator.href);
-    if (resumePlaying) resume(nav);
+    if (resumePlaying) resumePlayback(nav);
   });
 }
 
@@ -781,7 +786,7 @@ export class FlutterAudioNavigator {
         preservePitch: true,
         skipBackwardInterval: 10,
         skipForwardInterval: 30,
-        pollInterval: 1000,
+        pollInterval: 200, // Same 0.2 s default as iOS and Android.
         autoPlay: true, // Auto-advance to next track by default.
         enableMediaSession: true, // Whether to integrate with the browser's Media Session API
       },

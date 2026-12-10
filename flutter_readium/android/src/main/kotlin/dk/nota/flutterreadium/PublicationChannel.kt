@@ -278,6 +278,18 @@ internal class PublicationMethodCallHandler : MethodChannel.MethodCallHandler {
                 return audioEnable(locator, preferences)
             }
 
+            "audioSetVolume" -> {
+                val volume =
+                    (arguments as? Map<*, *>)?.get("volume") as? Double
+                        ?: return Try.failure(
+                            PublicationError.InvalidArgument("Invalid parameters to audioSetVolume: $arguments"),
+                        )
+
+                ReadiumReader.audioSetVolume(volume)
+
+                return Try.success(null)
+            }
+
             "audioSetPreferences" -> {
                 val prefs = arguments as Map<*, *>?
                 val preferences =
