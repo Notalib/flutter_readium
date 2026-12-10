@@ -82,6 +82,16 @@ internal fun shouldWatchForResourceLoading(
     suppressed: Boolean,
 ): Boolean = playWhenReady && !ended && !suppressed
 
+/**
+ * Whether recovery plays the rebuilt player. The failed player's `playWhenReady` also reflects
+ * lock-screen and notification commands; an app play, resume or pause made since the failure
+ * overrides it.
+ */
+internal fun shouldResumeAfterRecovery(
+    playWhenReadyAtFailure: Boolean,
+    appIntentSinceFailure: Boolean?,
+): Boolean = appIntentSinceFailure ?: playWhenReadyAtFailure
+
 internal class AudioResourceLoadingWatchdog(
     private val timeoutMillis: Long,
 ) {
@@ -169,12 +179,16 @@ open class AudiobookNavigator(
      */
     private var recoveryJob: Job? = null
 
+    /** Whether the failed player was set to play when recovery started. */
+    @Volatile
+    private var playWhenReadyAtFailure: Boolean = false
+
     /**
-     * Whether the app wants playback running: set by [play] and [resume], cleared by
-     * [pause]. Recovery reads it so a pause made during a retry holds.
+     * The app's last [play], [resume] or [pause] since recovery started, or null if none.
+     * Recovery reads it so a pause made during a retry holds.
      */
     @Volatile
-    private var playbackIntended: Boolean = false
+    private var appIntentSinceFailure: Boolean? = null
 
     /**
      * Snapshotted at construction time from [ReadiumReader.audioRecoveryPolicy] — per the
@@ -442,6 +456,7 @@ open class AudiobookNavigator(
     }
 
     override suspend fun play(fromLocator: Locator?) {
+        appIntentSinceFailure = true
         // A client-initiated retry after terminal failure: the failed player is never
         // reusable (no re-prepare API), so rebuild fresh at the requested/last locator.
         if (isTerminallyFailed) {
@@ -478,7 +493,7 @@ open class AudiobookNavigator(
     }
 
     override suspend fun pause() {
-        playbackIntended = false
+        appIntentSinceFailure = false
         val navigator = ensureNavigator()
         resetResourceLoadingWatchdog(navigator.playback.value.index)
 
@@ -488,7 +503,7 @@ open class AudiobookNavigator(
     }
 
     override suspend fun resume() {
-        playbackIntended = true
+        appIntentSinceFailure = true
         val navigator = ensureNavigatorWithOpenMediaSession()
 
         withMainContext {
@@ -834,7 +849,7 @@ open class AudiobookNavigator(
 
                 when (val action = error.audioStreamAction()) {
                     AudioStreamErrorAction.Retry -> {
-                        startRecovery(error, terminalCode = "AudioStreamNetworkError")
+                        startRecovery(error, terminalCode = "AudioStreamNetworkError", playWhenReady = pb.playWhenReady)
                     }
 
                     is AudioStreamErrorAction.Fail -> {
@@ -871,10 +886,13 @@ open class AudiobookNavigator(
     private fun startRecovery(
         error: Error,
         terminalCode: String,
+        playWhenReady: Boolean,
     ) {
         if (disposed) return // publication closed - do not start recovering
         if (recoveryJob != null) return // recovery already in progress
         resetResourceLoadingWatchdog()
+        playWhenReadyAtFailure = playWhenReady
+        appIntentSinceFailure = null
 
         val resumeLocator = state[CURRENT_TIMEBASE_LOCATOR_KEY] as? Locator ?: initialLocator
         val href = resumeLocator?.href?.toString() ?: "unknown"
@@ -903,8 +921,9 @@ open class AudiobookNavigator(
 
                         val navigator = rebuildNavigator(resumeLocator)
                         if (navigator != null) {
-                            // Paused while recovering: keep the fresh player paused at the resume point.
-                            if (!playbackIntended) {
+                            // Paused before the failure or while recovering: keep the fresh player paused
+                            // at the resume point.
+                            if (!shouldResumeAfterRecovery(playWhenReadyAtFailure, appIntentSinceFailure)) {
                                 timebaseListener.onTimebasedPlaybackStateChanged(TimebasedState.Paused)
                                 return@launch
                             }
@@ -1009,6 +1028,8 @@ open class AudiobookNavigator(
                 startRecovery(
                     DebugError("Resource loading did not advance playback within ${recoveryPolicy.stallTimeoutSeconds}s"),
                     terminalCode = "AudioStreamNetworkError",
+                    // The watchdog only runs while playback is requested.
+                    playWhenReady = true,
                 )
             } else {
                 timebaseListener.onTimebasedPlaybackStateChanged(TimebasedState.Loading)
