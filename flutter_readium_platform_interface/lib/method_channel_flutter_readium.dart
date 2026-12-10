@@ -50,6 +50,10 @@ class MethodChannelFlutterReadium extends FlutterReadiumPlatform {
   @visibleForTesting
   EventChannel narrationSyncChannel = const EventChannel('dk.nota.flutter_readium/narration-sync');
 
+  /// The method channel the native external TTS engine calls to get the audio of each utterance.
+  @visibleForTesting
+  MethodChannel ttsEngineChannel = const MethodChannel('dk.nota.flutter_readium/tts-engine');
+
   Stream<Locator>? _onTextLocatorChanged;
   Stream<ReadiumTimebasedState>? _onTimebasedPlayerStateChanged;
   Stream<ReadiumExternalPlaybackCommand>? _onExternalPlaybackCommand;
@@ -287,6 +291,24 @@ class MethodChannelFlutterReadium extends FlutterReadiumPlatform {
   @override
   Future<void> ttsSetPreferences(TTSPreferences preferences) =>
       methodChannel.invokeMethod('ttsSetPreferences', preferences.toJson());
+
+  @override
+  Future<void> ttsSetExternalEngine(ReaderTTSSynthesizer? synthesizer) async {
+    ttsEngineChannel.setMethodCallHandler(synthesizer == null ? null : (call) => _synthesize(call, synthesizer));
+    await methodChannel.invokeMethod('ttsSetExternalEngine', synthesizer != null);
+  }
+
+  Future<String> _synthesize(MethodCall call, ReaderTTSSynthesizer synthesizer) async {
+    if (call.method != 'synthesize') {
+      throw MissingPluginException('${call.method} is not handled on ${ttsEngineChannel.name}');
+    }
+    final args = Map<String, dynamic>.from(call.arguments as Map);
+    try {
+      return await synthesizer(args['text'] as String, args['language'] as String?);
+    } catch (e) {
+      throw PlatformException(code: 'TTSSynthesisFailed', message: e.toString());
+    }
+  }
 
   @override
   Future<void> setNarrationSyncEnabled(bool enabled) => methodChannel.invokeMethod('setNarrationSyncEnabled', enabled);

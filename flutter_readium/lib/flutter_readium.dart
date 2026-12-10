@@ -177,6 +177,12 @@ class FlutterReadium {
   Future<void> ttsSetPreferences(TTSPreferences preferences) =>
       _readiumCall(() => _platform.ttsSetPreferences(preferences));
 
+  /// Plays TTS with audio from [synthesizer] instead of the platform speech engine; null restores the platform engine.
+  ///
+  /// Call it before [ttsEnable]. iOS and Android only. See `docs/guides/custom-tts-engine.md`.
+  Future<void> ttsSetExternalEngine(ReaderTTSSynthesizer? synthesizer) =>
+      _readiumCall(() => _platform.ttsSetExternalEngine(synthesizer));
+
   /// Sets the decoration styles used to highlight the active TTS utterance and the surrounding range.
   Future<void> setDecorationStyle(
     ReaderDecorationStyle? utteranceDecoration,

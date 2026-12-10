@@ -111,6 +111,7 @@ web_unsupported_reason() {
   case "$1" in
     searchInPublication) echo "not implemented yet, see docs/plans/todo/web-search.md" ;;
     setCssInjections | setJavaScriptInjections) echo "not implemented on web; the platform interface default throws" ;;
+    ttsSetExternalEngine) echo "the web TTS navigator drives speechSynthesis directly; the platform interface default throws" ;;
   esac
 }
 
