@@ -505,7 +505,7 @@ describe("active Sync Narration navigation", () => {
     ])})]), allLinks: [new Link({href: "chap.mp3", type: "audio/mpeg"})],
       manifest: {links: new Links(bothFormats ? [guidedNavigationLink] : [])} };
     const currentLocator = new Locator({href: "chap.mp3", type: "audio/mpeg", locations: new LocatorLocations({fragments: ["t=12"]})});
-    const nav = {currentLocator, currentTime: 12, isPlaying: true, go: jest.fn(), play: jest.fn()};
+    const nav = {currentLocator, currentTime: 12, isPlaying: true, go: jest.fn(), play: jest.fn(), pause: jest.fn()};
     const seek = jest.spyOn(reader as any, "_seekAudioAndResume").mockResolvedValue(undefined);
     Object.assign(reader as any, {_audioNav: nav, _audioNavPublication: publication,
       _publication: {readingOrder: new Links([])}, _hasSyncNarration: false, _hasGuidedNavigation: true,

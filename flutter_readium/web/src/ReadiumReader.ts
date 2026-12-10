@@ -25,9 +25,9 @@ import {
   FlutterAudioNavigator,
   isPlayingOrResuming,
   pauseForUser,
+  resumePlayback,
   seekAudioAndResume,
   setAudioEmissionsEnabled,
-  setResuming,
 } from "./navigators/FlutterAudioNavigator";
 import { AudioRecoveryPolicy, setCurrentAudioRecoveryPolicy } from "./navigators/AudioStreamErrorPolicy";
 import { FlutterTTSNavigator } from "./navigators/FlutterTTSNavigator";
@@ -1092,8 +1092,7 @@ class _ReadiumReader {
       }
     }
     FlutterAudioNavigator.setPlaybackIntent(true);
-    setResuming(this._audioNav, true);
-    this._audioNav.play();
+    resumePlayback(this._audioNav);
   }
 
   public pause(): void {
@@ -1108,8 +1107,7 @@ class _ReadiumReader {
     if (this._ttsEngine) { this._ttsEngine.resume(); return; }
     FlutterAudioNavigator.setPlaybackIntent(true);
     if (!this._audioNav) return;
-    setResuming(this._audioNav, true);
-    this._audioNav.play();
+    resumePlayback(this._audioNav);
   }
 
   public stop(): void {
