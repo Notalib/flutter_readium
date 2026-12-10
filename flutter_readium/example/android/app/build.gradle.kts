@@ -26,7 +26,7 @@ android {
     applicationId = "com.example.flutter_readium_example"
     // You can update the following values to match your application needs.
     // For more information, see: https://flutter.dev/to/review-gradle-config.
-    minSdk = 24
+    minSdk = 25
     targetSdk = flutter.targetSdkVersion
     ndkVersion = flutter.ndkVersion
     versionCode = flutter.versionCode

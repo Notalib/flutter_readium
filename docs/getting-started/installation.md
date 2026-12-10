@@ -28,7 +28,7 @@ In `android/app/build.gradle.kts`:
 ```kotlin
 android {
   defaultConfig {
-    minSdk = 24
+    minSdk = 25
   }
 }
 ```
