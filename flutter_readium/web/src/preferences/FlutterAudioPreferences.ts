@@ -60,19 +60,7 @@ export function audioPreferencesFromJson(preferencesString: string): IAudioPrefe
   };
 }
 
-/**
- * Parse Dart AudioPreferences JSON and submit them to a live `AudioNavigator`.
- * Mirrors `setAudioPreferences` in the original `_ReadiumReader` god class.
- */
+/** Parse Dart AudioPreferences JSON and submit them to a live `AudioNavigator`. */
 export function applyAudioPreferences(nav: AudioNavigator, preferencesJson: string): void {
-  const prefs = JSON.parse(preferencesJson);
-  nav.submitPreferences(new AudioPreferences({
-    volume: outputVolume,
-    playbackRate: prefs.speed ?? null,
-    skipBackwardInterval: prefs.seekInterval ?? null,
-    skipForwardInterval: prefs.seekInterval ?? null,
-    pollInterval: prefs.updateIntervalSecs != null
-      ? prefs.updateIntervalSecs * 1000
-      : null,
-  }));
+  nav.submitPreferences(new AudioPreferences(audioPreferencesFromJson(preferencesJson)));
 }

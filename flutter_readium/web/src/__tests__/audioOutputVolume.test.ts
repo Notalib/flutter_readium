@@ -1,7 +1,11 @@
 /** @jest-environment jsdom */
 import { AudioNavigator } from "@readium/navigator";
 import { Link, Links, Manifest, Metadata, Publication } from "@readium/shared";
-import { audioPreferencesFromJson, setOutputVolume } from "../preferences/FlutterAudioPreferences";
+import {
+  applyAudioPreferences,
+  audioPreferencesFromJson,
+  setOutputVolume,
+} from "../preferences/FlutterAudioPreferences";
 
 function fakeNavigator(setVolume: jest.Mock): AudioNavigator {
   return { pool: { audioEngine: { setVolume } } } as unknown as AudioNavigator;
@@ -22,6 +26,20 @@ describe("audio output volume", () => {
     setOutputVolume(0.25, fakeNavigator(setVolume));
 
     expect(setVolume).toHaveBeenCalledWith(0.25);
+  });
+
+  it("live preference changes carry the output volume and the Dart fields", () => {
+    const submitPreferences = jest.fn();
+    setOutputVolume(0.6, undefined);
+
+    applyAudioPreferences({ submitPreferences } as unknown as AudioNavigator, '{"speed":1.5,"seekInterval":15}');
+
+    expect(submitPreferences.mock.calls[0][0]).toMatchObject({
+      volume: 0.6,
+      playbackRate: 1.5,
+      skipBackwardInterval: 15,
+      skipForwardInterval: 15,
+    });
   });
 
   it("keeps the volume for later navigators when the engine cannot be reached", () => {
