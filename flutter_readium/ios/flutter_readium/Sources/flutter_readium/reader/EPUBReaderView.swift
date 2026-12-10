@@ -41,6 +41,9 @@ public class EPUBReaderView: NSObject, FlutterPlatformView, ReadiumReaderView, E
   var lastSyncSegmentDuration: TimeInterval?
   let publication: Publication
   private var lastViewport: NavigatorViewport?
+  /// Whether the Dart widget has an `onImageTapped` callback. Without one, image taps must fall
+  /// through to page turns and the controls.
+  private let handlesImageTaps: Bool
 
   /// Runtime narration-sync flag: true = reader follows audio cues (default),
   /// false = manual mode (user took control; audio keeps playing, visual stays put).
@@ -131,6 +134,7 @@ public class EPUBReaderView: NSObject, FlutterPlatformView, ReadiumReaderView, E
     let preloadPreviousPositionCount = creationParams["preloadPreviousPositionCount"] as? Int ?? 2
     let preloadNextPositionCount = creationParams["preloadNextPositionCount"] as? Int ?? 6
     let disablePageTurnsWhileScrolling = creationParams["disablePageTurnsWhileScrolling"] as? Bool ?? false
+    self.handlesImageTaps = creationParams["handlesImageTaps"] as? Bool ?? false
     Log.reader.debug("publication = \(publication)")
 
     channel = ReadiumReaderChannel(
@@ -428,7 +432,8 @@ public class EPUBReaderView: NSObject, FlutterPlatformView, ReadiumReaderView, E
 
   /// Called when the user taps an image element inside an EPUB resource.
   /// Forwards the event to the Flutter channel as an `onImageTapped` call.
-  private func onImageTapped(image: ImageContentElement, frame: CGRect?) -> Bool {
+  func onImageTapped(image: ImageContentElement, frame: CGRect?) -> Bool {
+    guard handlesImageTaps else { return false }
     if suppressesImageTapEvent(image: image) {
       Log.reader.debug("onImageTapped: suppressed for publication/content type")
       return false
