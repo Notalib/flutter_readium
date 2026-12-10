@@ -12,10 +12,11 @@ Apps want audio to fade out instead of stopping abruptly, for example when a sle
 
 Device tests on iOS and Android showed that a Dart timer keeps running in the background while audio plays, so an app can drive a fade itself.
 
-Separately, a pause could be undone by the plugin:
+Separately, a pause could be undone by the plugin or the toolkit it wraps:
 
 - **iOS:** the toolkit's end-of-resource handler loads the next resource and then calls `play()`. A pause made while it loads is overridden.
 - **Android:** after a stream error, the recovery loop rebuilds the player and calls `play()`, even if the app paused meanwhile.
+- **Web:** ts-toolkit's `AudioNavigator` had the same end-of-track sequence as iOS, and also reported the element's own end-of-track pause as a pause.
 
 ## Decision
 
@@ -27,7 +28,7 @@ Separately, a pause could be undone by the plugin:
 - A pause holds:
   - **iOS:** the plugin advances to the next resource itself and plays only if playback is still intended.
   - **Android:** recovery rebuilds the player but leaves it paused if the app paused.
-  - **Web:** the toolkit has the same end-of-track sequence. It is fixed only once reproduced.
+  - **Web:** fixed in the toolkit ([readium/ts-toolkit#310](https://github.com/readium/ts-toolkit/pull/310), `@readium/navigator` 2.19.0), which the plugin now requires. The plugin has no workaround of its own.
 - The plugin has no fade, curve or "pause at position" logic. Apps build fades from `audioSetVolume`, `pause` and `onTimebasedPlayerStateChanged`.
 
 ## Consequences
