@@ -341,6 +341,12 @@ void main() {
 
       expect(platform.volumes, [0.0, 0.3, 1.0]);
     });
+
+    test('rejects a non-finite volume', () {
+      expect(() => reader.audioSetVolume(double.nan), throwsArgumentError);
+      expect(() => reader.audioSetVolume(double.infinity), throwsArgumentError);
+      expect(platform.volumes, isEmpty);
+    });
   });
 
   group('goToLocator', () {

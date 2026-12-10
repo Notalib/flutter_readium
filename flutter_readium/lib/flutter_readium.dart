@@ -255,9 +255,13 @@ class FlutterReadium {
   /// starts. The plugin keeps the value across publications and navigator
   /// rebuilds and applies it before the first sound. It takes effect at once
   /// with no other side effects, so it can be called many times a second, for
-  /// example to fade out. Defaults to 1.0. Values outside 0–1 are clamped.
-  /// Has no effect on TTS.
-  Future<void> audioSetVolume(double volume) => _readiumCall(() => _platform.audioSetVolume(volume.clamp(0.0, 1.0)));
+  /// example to fade out. Defaults to 1.0. Values outside 0–1 are clamped, and
+  /// a non-finite value throws an [ArgumentError]. Has no effect on TTS.
+  Future<void> audioSetVolume(double volume) {
+    // clamp() passes NaN through, and players reject or mishandle it.
+    if (!volume.isFinite) throw ArgumentError.value(volume, 'volume', 'must be finite');
+    return _readiumCall(() => _platform.audioSetVolume(volume.clamp(0.0, 1.0)));
+  }
 
   /// Seeks audio playback forward or backward by the given [offset].
   ///
