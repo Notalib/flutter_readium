@@ -4,7 +4,7 @@
 
 import 'dart:async';
 
-import 'package:meta/meta.dart';
+import 'package:flutter/foundation.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 
 import 'method_channel_flutter_readium.dart';
@@ -120,6 +120,15 @@ abstract class FlutterReadiumPlatform extends PlatformInterface {
   /// If [pubUrl] is already open, returns the open publication without reloading it. Call [closePublication] first to reload.
   Future<Publication> openPublication(String pubUrl) => throw UnimplementedError(
     'openPublication(pubUrl) has not been implemented.',
+  );
+
+  /// Opens a publication from the bytes of a packaged archive (.webpub, .audiobook,
+  /// .divina, .cbz). [fileName] supplies the display title for archives without a manifest.
+  ///
+  /// Web-only: native platforms open these archives from a URL, so callers with
+  /// bytes there should write them to a file and use [openPublication].
+  Future<Publication> openPublicationFromBytes(Uint8List bytes, String fileName) => throw UnimplementedError(
+    'openPublicationFromBytes(bytes, fileName) is only implemented on web.',
   );
 
   /// Close the currently open publication and its related reader or playback ressources.

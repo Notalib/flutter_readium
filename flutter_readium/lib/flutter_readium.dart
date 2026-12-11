@@ -105,6 +105,25 @@ class FlutterReadium {
     }
   }
 
+  /// Opens a publication from the bytes of a packaged archive (.webpub, .audiobook,
+  /// .divina, .cbz), e.g. a file picked with `file_picker`. [fileName] supplies the
+  /// display title for archives without a manifest.
+  ///
+  /// Web-only, and there it requires the plugin's service worker to be served by
+  /// the app; see docs/getting-started/installation.md. On iOS and Android these
+  /// archives are opened from a URL: write the bytes to a file and use
+  /// [openPublication] instead.
+  Future<Publication> openPublicationFromBytes(Uint8List bytes, String fileName) async {
+    try {
+      return await _readiumCall(() => _platform.openPublicationFromBytes(bytes, fileName));
+    } on PlatformException {
+      rethrow;
+    } catch (err) {
+      _log.e('OpenPublicationFromBytes error: ${err.toString()}');
+      throw ReadiumException.fromError(err);
+    }
+  }
+
   /// Closes the currently opened publication, if any. This will release any resources associated with the publication and reset the reader state.
   Future<void> closePublication() => _readiumCall(() => _platform.closePublication());
 

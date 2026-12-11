@@ -30,6 +30,8 @@ export const ReadiumWebErrorCode = {
   resourceReadError: "ResourceReadError",
   voiceNotFound: "VoiceNotFound",
   audioStreamNetworkError: "AudioStreamNetworkError",
+  /** A capability this build needs is missing (e.g. no service worker for zipped publications). */
+  unavailable: "Unavailable",
 } as const;
 
 /**
