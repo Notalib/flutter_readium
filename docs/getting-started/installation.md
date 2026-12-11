@@ -6,7 +6,7 @@
 |-------------|---------|
 | Flutter SDK | ≥ 3.44.8 |
 | Dart SDK | ≥ 3.8.0 |
-| Android minSdk | 24 |
+| Android minSdk | 25 |
 | Android compileSdk | ≥ 37 |
 | Android Gradle Plugin (AGP) | ≥ 9.1.1 |
 | Gradle | ≥ 9.3.1 (for AGP 9.1.x) |
@@ -28,7 +28,7 @@ In `android/app/build.gradle.kts`:
 ```kotlin
 android {
   defaultConfig {
-    minSdk = 24
+    minSdk = 25
   }
 }
 ```

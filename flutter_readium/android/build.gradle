@@ -49,7 +49,7 @@ android {
     main.res.srcDirs += 'src/main/res'
   }
   defaultConfig {
-    minSdkVersion 24
+    minSdkVersion 25
 
     // Max number of media-overlay JSON files fetched in parallel by the Sync
     // Audiobook navigator. Consumers can override by adding to their

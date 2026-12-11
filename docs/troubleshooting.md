@@ -11,7 +11,7 @@ class MainActivity : FlutterFragmentActivity()
 
 ## Android: `minSdkVersion` build failure
 
-Set `minSdkVersion 24` in `android/app/build.gradle`.
+Set `minSdkVersion 25` in `android/app/build.gradle`.
 
 ## Android: reader crashes in `WebViewServer.allowCors`
 
