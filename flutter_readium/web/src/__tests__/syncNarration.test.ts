@@ -608,19 +608,30 @@ describe("Sync Narration precise lookup policy", () => {
     expect(map(loc)?.locations.fragments).toEqual(["t=10"]);
     expect(map(new Locator({href, type: "text/html", locations: new LocatorLocations({fragments: ["t=9"]})}))?.locations.fragments).toEqual(["t=9"]);
     expect(map(new Locator({href, type: "text/html", locations: new LocatorLocations({fragments: ["t=5"]})}))?.locations.fragments).toEqual(["t=5"]);
-    expect(map(new Locator({href, type: "text/html", locations: new LocatorLocations({fragments: ["p1", "t=20"]})}), true)).toBeUndefined();
   });
-  it("time chooses a distinct audio resource at shared boundaries and gaps before an anchor", () => {
+  it("resolves an anchor that names one audio file even when its time is past every cue", () => {
+    const pastEnd = map(new Locator({href: "chap.xhtml", type: "text/html", locations: new LocatorLocations({fragments: ["p1", "t=20"]})}), true);
+    expect(pastEnd?.href).toBe("chap.mp3");
+    expect(pastEnd?.locations.fragments).toEqual(["t=20"]);
+  });
+  it("does not resolve an audio-resource time past every cue", () => {
+    const pastEnd = map(new Locator({href: "chap.mp3", type: "text/html", locations: new LocatorLocations({fragments: ["p1", "t=20"]})}), true);
+    expect(pastEnd).toBeUndefined();
+  });
+  it("time chooses a distinct audio resource at shared boundaries and gaps without an anchor", () => {
     const cues = [
       makeItem({textHref: "chap.xhtml", textId: "p1", audioHref: "first.mp3", audioStart: 0, audioEnd: 5}),
       makeItem({textHref: "chap.xhtml", textId: "p2", audioHref: "second.mp3", audioStart: 5, audioEnd: 8}),
       makeItem({textHref: "chap.xhtml", textId: "p3", audioHref: "third.mp3", audioStart: 10, audioEnd: 15}),
     ];
     for (const [time, href] of [[5, "second.mp3"], [9, "third.mp3"], [10, "third.mp3"]] as const) {
-      const locator = new Locator({href: "chap.xhtml", type: "text/html", locations: new LocatorLocations({fragments: ["p1", `t=${time}`]})});
-      const mapped = textLocatorToAudioLocator(cues, locator, false, true);
-      expect(mapped?.href).toBe(href);
-      expect(mapped?.locations.fragments).toEqual([`t=${time}`]);
+      const at = (fragments: string[]) => textLocatorToAudioLocator(
+        cues, new Locator({href: "chap.xhtml", type: "text/html", locations: new LocatorLocations({fragments})}), false, true);
+      expect(at([`t=${time}`])?.href).toBe(href);
+      expect(at([`t=${time}`])?.locations.fragments).toEqual([`t=${time}`]);
+      // An anchor that names one audio file outranks the time.
+      expect(at(["p1", `t=${time}`])?.href).toBe("first.mp3");
+      expect(at(["p1", `t=${time}`])?.locations.fragments).toEqual([`t=${time}`]);
     }
   });
   it("skips a zero-duration boundary cue when seeking to an upcoming cue", () => {
@@ -643,6 +654,69 @@ describe("Sync Narration precise lookup policy", () => {
     expect(map(loc)?.locations.fragments).toEqual(["t=10"]);
     expect(map(textLocator("chap.xhtml", undefined, .5), true)?.locations.fragments).toEqual(["t=2.5"]);
     expect(map(textLocator("chap.xhtml"))).toBeUndefined();
+  });
+});
+
+describe("restoring narration across audio files that share one resource", () => {
+  // Mirrors the readium-test-resources multi-audio-resume fixture: every track starts at 0.
+  const cues = [
+    makeItem({textHref: "chapter.xhtml", textId: "first", audioHref: "first.mp3", audioStart: 0, audioEnd: 10}),
+    makeItem({textHref: "chapter.xhtml", textId: "page", audioHref: "first.mp3", audioStart: 10, audioEnd: 12}),
+    makeItem({textHref: "chapter.xhtml", textId: "second", audioHref: "second.mp3", audioStart: 0, audioEnd: 12}),
+    makeItem({textHref: "chapter.xhtml", textId: "third", audioHref: "third.mp3", audioStart: 0, audioEnd: 12}),
+  ];
+  // iOS and web bookmarks put the id in fragments; Android bookmarks keep it in cssSelector only.
+  const bookmark = (id: string, idInFragments: boolean) => new Locator({
+    href: "chapter.xhtml",
+    type: "application/xhtml+xml",
+    locations: new LocatorLocations({
+      fragments: idInFragments ? [id, "t=4"] : ["t=4"],
+      progression: 0.33,
+      otherLocations: new Map([["cssSelector", `#${id}`]]),
+    }),
+  });
+
+  describe.each([["Sync Narration", true], ["Guided Navigation", false]])("%s", (_, syncLookup) => {
+    it.each([
+      ["second", true], ["third", true], ["second", false], ["third", false],
+    ])("restores #%s (id in fragments: %s) to its own track and time", (id, idInFragments) => {
+      const mapped = textLocatorToAudioLocator(cues, bookmark(id, idInFragments), false, syncLookup);
+      expect(mapped?.href).toBe(`${id}.mp3`);
+      expect(mapped?.locations.fragments).toEqual(["t=4"]);
+    });
+  });
+
+  it("lets time decide when the anchor is in several audio files", () => {
+    const shared = [
+      makeItem({textHref: "chapter.xhtml", textId: "p", audioHref: "a.mp3", audioStart: 0, audioEnd: 5}),
+      makeItem({textHref: "chapter.xhtml", textId: "p", audioHref: "b.mp3", audioStart: 5, audioEnd: 10}),
+    ];
+    const locator = new Locator({href: "chapter.xhtml", type: "text/html", locations: new LocatorLocations({fragments: ["p", "t=7"]})});
+    expect(textLocatorToAudioLocator(shared, locator, false, true)?.href).toBe("b.mp3");
+  });
+
+  it("lets time decide when the anchored cue has no audio start", () => {
+    const untimed = [
+      makeItem({textHref: "chapter.xhtml", textId: "x", audioHref: "a.mp3", audioStart: null, audioEnd: null}),
+      makeItem({textHref: "chapter.xhtml", textId: "y", audioHref: "b.mp3", audioStart: 0, audioEnd: 10}),
+    ];
+    const locator = new Locator({href: "chapter.xhtml", type: "text/html", locations: new LocatorLocations({fragments: ["x", "t=4"]})});
+    const mapped = textLocatorToAudioLocator(untimed, locator, false, true);
+    expect(mapped?.href).toBe("b.mp3");
+    expect(mapped?.locations.fragments).toEqual(["t=4"]);
+  });
+
+  it("does not treat an empty id as an anchor", () => {
+    const withEmptyId = [
+      makeItem({textHref: "chapter.xhtml", textId: "x", audioHref: "a.mp3", audioStart: 0, audioEnd: 5}),
+      makeItem({textHref: "chapter.xhtml", textId: "", audioHref: "b.mp3", audioStart: 0, audioEnd: 5}),
+    ];
+    const locator = new Locator({
+      href: "chapter.xhtml",
+      type: "text/html",
+      locations: new LocatorLocations({fragments: ["t=4"], otherLocations: new Map([["cssSelector", "#"]])}),
+    });
+    expect(textLocatorToAudioLocator(withEmptyId, locator, false, true)?.href).toBe("a.mp3");
   });
 });
 

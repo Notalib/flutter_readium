@@ -248,8 +248,9 @@ export function textLocatorToAudioLocator(
   const targetHrefNormalized = normalizeHref(targetHref);
   const fragments = textLocator.locations?.fragments ?? [];
   const requestedTime = useSyncNarrationLookup ? getTime(textLocator.locations) : undefined;
+  // Android locators carry only `t=` in fragments and keep the text id in cssSelector.
   const targetId =
-    (useSyncNarrationLookup ? fragments.find((fragment) => !fragment.startsWith("t=")) : fragments[0]) ??
+    fragments.find((fragment) => !fragment.startsWith("t=")) ??
     // cssSelector lives in otherLocations (a Map) — JSON.stringify would drop it,
     // so we access it via Map.get rather than as a direct property.
     textLocator.locations?.otherLocations?.get?.("cssSelector")?.replace(/^#/, "") ??
@@ -259,7 +260,8 @@ export function textLocatorToAudioLocator(
     (item) => normalizeHref(item.textHref) === targetHrefNormalized
   );
 
-  // Sync time selects its cue first; otherwise exact anchors beat assigned owners.
+  // Sync time selects its cue unless an anchor names one audio file; otherwise exact anchors
+  // beat assigned owners.
   // Resource-start fallback remains gated for unknown same-file anchors.
   let match: SyncNarrationItem | undefined;
   if (requestedTime !== undefined && Number.isFinite(requestedTime) && requestedTime >= 0) {
@@ -267,7 +269,15 @@ export function textLocatorToAudioLocator(
       normalizeHref(item.textHref) === targetHrefNormalized ||
       normalizeHref(item.audioHref) === targetHrefNormalized
     );
-    match = resourceItems.find((item) => _isSyncTimeInRange(item, requestedTime)) ?? resourceItems.find((item) => item.audioStart !== null && item.audioStart > requestedTime);
+    // Audio files narrating one resource can restart their clocks, so one time exists in several
+    // files. An anchor whose timed cues all use one audio file picks that file (ADR 0001).
+    const anchoredItems = targetId
+      ? hrefMatches.filter((item) => item.textId === targetId && item.audioStart !== null)
+      : [];
+    const anchoredFiles = new Set(anchoredItems.map((item) => normalizeHref(item.audioHref)));
+    match = (anchoredFiles.size === 1 ? anchoredItems[0] : undefined) ??
+      resourceItems.find((item) => _isSyncTimeInRange(item, requestedTime)) ??
+      resourceItems.find((item) => item.audioStart !== null && item.audioStart > requestedTime);
     if (!match) return undefined;
   } else if (targetId) {
     match = hrefMatches.find((item) => item.textId === targetId);
