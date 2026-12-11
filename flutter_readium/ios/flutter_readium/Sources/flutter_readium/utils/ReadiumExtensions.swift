@@ -167,13 +167,28 @@ extension Publication {
   /// narration cue, keyed by `FlutterMediaOverlayItem.textFile`. Other files are not read, since
   /// the cued page breaks already give the page.
   private func pageBreakDocumentIds(_ overlays: [FlutterMediaOverlay]) async -> [String: [String]] {
-    var result: [String: [String]] = [:]
-    for textFile in overlays.textFilesWithUncuedPageBreaks(pageList) {
-      if let tree = await xhtmlIdTree(hrefRelativePath: textFile) {
-        result[textFile] = tree.ids
+    var pending = overlays.textFilesWithUncuedPageBreaks(pageList).makeIterator()
+    return await withTaskGroup(of: (String, [String])?.self) { group in
+      let maxConcurrentReads = 8
+      func readNext() -> Bool {
+        guard let textFile = pending.next() else { return false }
+        group.addTask {
+          guard let tree = await self.xhtmlIdTree(hrefRelativePath: textFile) else { return nil }
+          return (textFile, tree.ids)
+        }
+        return true
       }
+      for _ in 0..<maxConcurrentReads where !readNext() { break }
+
+      var result: [String: [String]] = [:]
+      while let entry = await group.next() {
+        if let (textFile, ids) = entry {
+          result[textFile] = ids
+        }
+        _ = readNext()
+      }
+      return result
     }
-    return result
   }
 
   func getMediaOverlays() async -> [FlutterMediaOverlay]? {
