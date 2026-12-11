@@ -227,6 +227,35 @@ final class AudioRecoveryPolicyTests: XCTestCase {
   }
 }
 
+final class IOSAudioSessionConfigTests: XCTestCase {
+  func testMissingMapIsReadiumDefault() {
+    XCTAssertEqual(IOSAudioSessionConfig.fromMap(nil), IOSAudioSessionConfig.readiumDefault)
+    XCTAssertEqual(IOSAudioSessionConfig.fromMap([:]), IOSAudioSessionConfig.readiumDefault)
+  }
+
+  func testPlayAndRecordConfigParses() {
+    let config = IOSAudioSessionConfig.fromMap([
+      "category": "playAndRecord",
+      "mode": "default",
+      "routeSharingPolicy": "default",
+      "options": ["defaultToSpeaker", "allowBluetoothA2DP", "allowBluetoothHFP", "bogus"],
+    ])
+    XCTAssertEqual(config.category, .playAndRecord)
+    XCTAssertEqual(config.mode, .default)
+    XCTAssertEqual(config.routeSharingPolicy, .default)
+    XCTAssertEqual(config.options, [.defaultToSpeaker, .allowBluetoothA2DP, AVAudioSession.CategoryOptions(rawValue: 0x4)])
+  }
+
+  func testLongFormAudioFallsBackToDefaultWithoutPlayback() {
+    let config = IOSAudioSessionConfig.fromMap([
+      "category": "playAndRecord",
+      "routeSharingPolicy": "longFormAudio",
+    ])
+    XCTAssertEqual(config.routeSharingPolicy, .default)
+    XCTAssertEqual(IOSAudioSessionConfig.fromMap(["category": "playback"]).routeSharingPolicy, .longFormAudio)
+  }
+}
+
 final class BackgroundPlaybackGapTests: XCTestCase {
   func testSameResourceAdvancesAfterHalfASecond() {
     XCTAssertFalse(playbackAdvancedPastGap(fromResourceIndex: 2, time: 10, toResourceIndex: 2, time: 10.5))

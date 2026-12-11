@@ -62,6 +62,14 @@ void main() {
       expect(AudioRecoveryPolicy.fromJson(_decodeArg(call, 0)), policy);
     });
 
+    test('setIOSAudioSessionConfig is a no-op because browsers have no audio session', () async {
+      await plugin.setIOSAudioSessionConfig(
+        const IOSAudioSessionConfig(category: IOSAudioSessionCategory.playAndRecord),
+      );
+
+      expect(FakeReadiumReader.calls, isEmpty);
+    });
+
     test('setCustomHeaders is a no-op because the browser owns HTTP headers', () async {
       await plugin.setCustomHeaders({'Authorization': 'Bearer x'});
 

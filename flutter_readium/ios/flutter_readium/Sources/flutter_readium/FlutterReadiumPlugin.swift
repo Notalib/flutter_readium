@@ -256,6 +256,9 @@ public class FlutterReadiumPlugin: NSObject, FlutterPlugin, ReadiumShared.Warnin
       let args = call.arguments as? [String: Any]
       AudioRecoveryPolicy.current = AudioRecoveryPolicy.fromMap(args)
       result(nil)
+    case "setIOSAudioSessionConfig":
+      IOSAudioSessionConfig.current = IOSAudioSessionConfig.fromMap(call.arguments as? [String: Any])
+      result(nil)
     case "ttsEnable":
       Task.detached(priority: .high) {
         do {

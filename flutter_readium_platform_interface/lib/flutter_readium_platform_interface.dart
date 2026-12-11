@@ -99,6 +99,14 @@ abstract class FlutterReadiumPlatform extends PlatformInterface {
     'setAudioRecoveryPolicy() has not been implemented.',
   );
 
+  /// Sets the iOS `AVAudioSession` configuration Readium applies when audiobook or TTS
+  /// playback starts.
+  ///
+  /// Applies to navigators created after this call. Has no effect on Android and web.
+  Future<void> setIOSAudioSessionConfig(IOSAudioSessionConfig config) => throw UnimplementedError(
+    'setIOSAudioSessionConfig() has not been implemented.',
+  );
+
   /// Stores [preferences] as the default EPUB preferences applied to future publications.
   void setDefaultPreferences(EPUBPreferences preferences) {
     defaultPreferences = preferences;

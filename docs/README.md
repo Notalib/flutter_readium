@@ -19,6 +19,7 @@ A Flutter plugin for reading EPUB, audiobook, and WebPub publications, wrapping 
 - [Custom HTTP Headers](guides/http-headers.md) — authenticate publication & resource fetches
 - [Error Handling](guides/error-handling.md) — exception hierarchy, error stream, logging
 - [Audio Network Recovery](guides/audio-network-recovery.md) — streaming failures, automatic retry, `AudioRecoveryPolicy`
+- [iOS Audio Session](guides/ios-audio-session.md) — microphone use during playback, `IOSAudioSessionConfig`
 - [Saving Progress](guides/saving-progress.md) — persist and restore reading positions
 
 ### API Reference
