@@ -636,8 +636,8 @@ fun List<FlutterMediaOverlay?>.textFilesWithUncuedPageBreaks(pageList: List<Link
 
 /**
  * Sets [FlutterMediaOverlayItem.physicalPage] on every item to the label of the latest page
- * break in [pageList] at or before it. Items are visited in narration order, so the page
- * carries over between resources. Returns the overlays unchanged when [pageList] is empty.
+ * break in [pageList] at or before it. Text before the first page break in a file gets the last
+ * page break of the earlier files. Returns the overlays unchanged when [pageList] is empty.
  *
  * [documentIds] maps a text file to its element ids in document order, so a page break without
  * a narration cue still applies to the text after it. Without an entry, only a narrated page
@@ -676,7 +676,23 @@ fun List<FlutterMediaOverlay?>.withPhysicalPages(
         }
     }
 
+    // The page at the start of a file, so a page break after the last narrated item of an earlier
+    // file still counts. pageList is in reading order, which also covers files without narration.
+    fun pageAtStart(
+        textFile: String,
+        previousFile: String?,
+        current: String?,
+    ): String? {
+        val file = Url.invoke(textFile)
+        val first = file?.let { pages.indexOfFirst { page -> page.file.isEquivalent(it) } } ?: -1
+        if (first >= 0) return pages.getOrNull(first - 1)?.title
+        val previous = previousFile?.let { Url.invoke(it) }
+        val last = previous?.let { pages.indexOfLast { page -> page.file.isEquivalent(it) } } ?: -1
+        return if (last >= 0) pages[last].title else current
+    }
+
     var currentPage: String? = null
+    var currentFile: String? = null
     return map { overlay ->
         overlay?.copy(
             items =
@@ -688,8 +704,12 @@ fun List<FlutterMediaOverlay?>.withPhysicalPages(
                         } else {
                             pagesIn(item.textFile)[item.textId]
                         }
-                    // No page break before the item in its file keeps the page from earlier resources.
-                    page?.let { currentPage = it }
+                    if (page != null) {
+                        currentPage = page
+                    } else if (item.textFile != currentFile) {
+                        currentPage = pageAtStart(item.textFile, currentFile, currentPage)
+                    }
+                    currentFile = item.textFile
                     item.copy(physicalPage = currentPage)
                 },
         )

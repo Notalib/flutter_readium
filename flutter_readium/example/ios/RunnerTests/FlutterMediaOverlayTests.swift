@@ -478,6 +478,10 @@ final class PhysicalPageTests: XCTestCase {
   ]
 
   private func pages(_ documentIds: [String: [String]] = [:], _ overlays: [String]...) -> [String?] {
+    pages(pageList, documentIds, overlays)
+  }
+
+  private func pages(_ pageList: [Link], _ documentIds: [String: [String]], _ overlays: [[String]]) -> [String?] {
     overlays
       .map { texts in makeOverlay(texts.map { makeItem(audio: "a.mp3#t=0,1", text: $0) }) }
       .withPhysicalPages(pageList, documentIds: documentIds)
@@ -521,6 +525,29 @@ final class PhysicalPageTests: XCTestCase {
 
   func testItemMissingFromTheDocumentIdsFallsBackToAnExactPageBreakMatch() {
     XCTAssertEqual(pages(["two.xhtml": ["b"]], ["two.xhtml#p22", "two.xhtml#c"]), ["22", "22"])
+  }
+
+  func testUncuedPageBreakAfterTheLastNarratedTextCarriesIntoTheNextResource() {
+    XCTAssertEqual(
+      pages(
+        [Link(href: "one.xhtml#p21", title: "21"), Link(href: "one.xhtml#p22", title: "22")],
+        ["one.xhtml": ["p21", "a", "p22"]],
+        [["one.xhtml#p21", "one.xhtml#a"], ["two.xhtml#b"]]),
+      ["21", "21", "22"])
+  }
+
+  func testPageBreakInAResourceWithoutNarrationCarriesIntoTheNextResource() {
+    XCTAssertEqual(
+      pages(
+        [Link(href: "one.xhtml#p21", title: "21"), Link(href: "image.xhtml#p22", title: "22"),
+         Link(href: "three.xhtml#p23", title: "23")],
+        [:],
+        [["one.xhtml#p21"], ["three.xhtml#b", "three.xhtml#p23"]]),
+      ["21", "22", "23"])
+  }
+
+  func testTextBeforeTheFirstPageBreakOfTheBookHasNoPage() {
+    XCTAssertEqual(pages([:], ["intro.xhtml#a"], ["one.xhtml#p21"]), [nil, "21"])
   }
 
   /// The page break `p2` has no narration cue; loading the overlays reads the XHTML so `b` still gets page 2.

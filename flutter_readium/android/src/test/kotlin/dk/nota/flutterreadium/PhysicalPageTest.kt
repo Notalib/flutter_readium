@@ -42,6 +42,12 @@ internal class PhysicalPageTest {
     private fun pages(
         documentIds: Map<String, List<String>>,
         vararg overlays: List<String>,
+    ): List<String?> = pages(pageList, documentIds, *overlays)
+
+    private fun pages(
+        pageList: List<Link>,
+        documentIds: Map<String, List<String>>,
+        vararg overlays: List<String>,
     ): List<String?> =
         overlays
             .map { texts -> FlutterMediaOverlay(texts.map(::item)) }
@@ -142,7 +148,45 @@ internal class PhysicalPageTest {
 
     @Test
     fun `page break id must match the resource`() {
-        assertEquals(listOf(null), pages(listOf("EPUB/two.xhtml#p21")))
+        assertEquals(listOf(null), pages(listOf("EPUB/one.xhtml#p22")))
+    }
+
+    @Test
+    fun `an uncued page break after the last narrated text carries into the next resource`() {
+        assertEquals(
+            listOf("21", "21", "22"),
+            pages(
+                listOf(page("EPUB/one.xhtml#p21", "21"), page("EPUB/one.xhtml#p22", "22")),
+                mapOf("EPUB/one.xhtml" to listOf("p21", "a", "p22")),
+                listOf("EPUB/one.xhtml#p21", "EPUB/one.xhtml#a"),
+                listOf("EPUB/two.xhtml#b"),
+            ),
+        )
+    }
+
+    @Test
+    fun `a page break in a resource without narration carries into the next resource`() {
+        assertEquals(
+            listOf("21", "22", "23"),
+            pages(
+                listOf(
+                    page("EPUB/one.xhtml#p21", "21"),
+                    page("EPUB/image.xhtml#p22", "22"),
+                    page("EPUB/three.xhtml#p23", "23"),
+                ),
+                emptyMap(),
+                listOf("EPUB/one.xhtml#p21"),
+                listOf("EPUB/three.xhtml#b", "EPUB/three.xhtml#p23"),
+            ),
+        )
+    }
+
+    @Test
+    fun `text before the first page break of the book has no page`() {
+        assertEquals(
+            listOf(null, "21"),
+            pages(listOf("EPUB/intro.xhtml#a"), listOf("EPUB/one.xhtml#p21")),
+        )
     }
 
     @Test

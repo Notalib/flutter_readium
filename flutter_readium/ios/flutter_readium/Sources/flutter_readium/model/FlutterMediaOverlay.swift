@@ -319,8 +319,8 @@ struct FlutterMediaOverlayItem {
 
 extension Array where Element == FlutterMediaOverlay {
   /// Sets `physicalPage` on every item to the label of the latest page break in `pageList`
-  /// at or before it. Items are visited in narration order, so the page carries over between
-  /// resources. Returns the overlays unchanged when `pageList` has no usable page breaks.
+  /// at or before it. Text before the first page break in a file gets the last page break of the
+  /// earlier files. Returns the overlays unchanged when `pageList` has no usable page breaks.
   ///
   /// `documentIds` maps a text file to its element ids in document order, so a page break without
   /// a narration cue still applies to the text after it. Without an entry, only a narrated page
@@ -363,7 +363,24 @@ extension Array where Element == FlutterMediaOverlay {
       return result
     }
 
+    // The page at the start of a file, so a page break after the last narrated item of an earlier
+    // file still counts. pageList is in reading order, which also covers files without narration.
+    func pageAtStart(of textFile: String, after previousFile: String?, current: String?) -> String? {
+      let file = Self.normalizedPath(textFile)
+      if let first = pages.firstIndex(where: { $0.file == file }) {
+        return first > 0 ? pages[first - 1].title : nil
+      }
+      if let previousFile {
+        let previous = Self.normalizedPath(previousFile)
+        if let last = pages.lastIndex(where: { $0.file == previous }) {
+          return pages[last].title
+        }
+      }
+      return current
+    }
+
     var currentPage: String?
+    var currentFile: String?
     return map { overlay in
       let items = overlay.items.map { item -> FlutterMediaOverlayItem in
         let page: String?
@@ -372,8 +389,12 @@ extension Array where Element == FlutterMediaOverlay {
         } else {
           page = pagesIn(item.textFile)[item.textId]
         }
-        // No page break before the item in its file keeps the page from earlier resources.
-        if let page { currentPage = page }
+        if let page {
+          currentPage = page
+        } else if item.textFile != currentFile {
+          currentPage = pageAtStart(of: item.textFile, after: currentFile, current: currentPage)
+        }
+        currentFile = item.textFile
         return item.copyWith(physicalPage: currentPage)
       }
       return FlutterMediaOverlay(items: items, readingOrderDuration: overlay.readingOrderDuration, narrationContainerTocHrefs: overlay.narrationContainerTocHrefs)
