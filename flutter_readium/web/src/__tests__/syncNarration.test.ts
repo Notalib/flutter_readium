@@ -608,14 +608,15 @@ describe("Sync Narration precise lookup policy", () => {
     expect(map(loc)?.locations.fragments).toEqual(["t=10"]);
     expect(map(new Locator({href, type: "text/html", locations: new LocatorLocations({fragments: ["t=9"]})}))?.locations.fragments).toEqual(["t=9"]);
     expect(map(new Locator({href, type: "text/html", locations: new LocatorLocations({fragments: ["t=5"]})}))?.locations.fragments).toEqual(["t=5"]);
-    // Past every cue, an anchor that names one audio file still resolves there; time alone does not.
-    const pastEnd = map(new Locator({href, type: "text/html", locations: new LocatorLocations({fragments: ["p1", "t=20"]})}), true);
-    if (href === "chap.xhtml") {
-      expect(pastEnd?.href).toBe("chap.mp3");
-      expect(pastEnd?.locations.fragments).toEqual(["t=20"]);
-    } else {
-      expect(pastEnd).toBeUndefined();
-    }
+  });
+  it("resolves an anchor that names one audio file even when its time is past every cue", () => {
+    const pastEnd = map(new Locator({href: "chap.xhtml", type: "text/html", locations: new LocatorLocations({fragments: ["p1", "t=20"]})}), true);
+    expect(pastEnd?.href).toBe("chap.mp3");
+    expect(pastEnd?.locations.fragments).toEqual(["t=20"]);
+  });
+  it("does not resolve an audio-resource time past every cue", () => {
+    const pastEnd = map(new Locator({href: "chap.mp3", type: "text/html", locations: new LocatorLocations({fragments: ["p1", "t=20"]})}), true);
+    expect(pastEnd).toBeUndefined();
   });
   it("time chooses a distinct audio resource at shared boundaries and gaps without an anchor", () => {
     const cues = [
@@ -692,6 +693,17 @@ describe("restoring narration across audio files that share one resource", () =>
     ];
     const locator = new Locator({href: "chapter.xhtml", type: "text/html", locations: new LocatorLocations({fragments: ["p", "t=7"]})});
     expect(textLocatorToAudioLocator(shared, locator, false, true)?.href).toBe("b.mp3");
+  });
+
+  it("lets time decide when the anchored cue has no audio start", () => {
+    const untimed = [
+      makeItem({textHref: "chapter.xhtml", textId: "x", audioHref: "a.mp3", audioStart: null, audioEnd: null}),
+      makeItem({textHref: "chapter.xhtml", textId: "y", audioHref: "b.mp3", audioStart: 0, audioEnd: 10}),
+    ];
+    const locator = new Locator({href: "chapter.xhtml", type: "text/html", locations: new LocatorLocations({fragments: ["x", "t=4"]})});
+    const mapped = textLocatorToAudioLocator(untimed, locator, false, true);
+    expect(mapped?.href).toBe("b.mp3");
+    expect(mapped?.locations.fragments).toEqual(["t=4"]);
   });
 
   it("does not treat an empty id as an anchor", () => {
