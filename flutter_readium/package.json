@@ -4,8 +4,8 @@
     "assets/_helper_scripts"
   ],
   "overrides": {
-    "minimatch": "^11.0.5",
-    "glob": "^14.0.4",
+    "minimatch": "^11.0.10",
+    "glob": "^14.0.7",
     "deepmerge": "4.1.2"
   },
   "dependencies": {
