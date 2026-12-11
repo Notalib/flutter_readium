@@ -214,7 +214,8 @@ abstract class FlutterReadiumPlatform extends PlatformInterface {
       throw UnimplementedError('setNarrationSyncEnabled() has not been implemented');
 
   // AUDIOBOOK API - BEGIN
-  /// Enable audiobook playback with optional preferences and starting from an optional locator.
+  /// Enable audiobook playback with optional preferences, positioned at an optional locator.
+  /// It does not start playback: call `play` for that.
   Future<void> audioEnable({AudioPreferences? prefs, Locator? fromLocator}) =>
       throw UnimplementedError('audioEnable() has not been implemented');
 

@@ -1598,9 +1598,10 @@ class _ReadiumReader {
   }
 
   /**
-   * Enables audio playback.
-   *  - Pure audiobook: AudioNavigator already initialized in openPublication — just play.
-   *  - Media Overlay EPUB: lazy-initialize MediaOverlayNavigator, then play.
+   * Prepares audio playback at the start locator without playing, as on iOS and Android.
+   * Callers start playback with play().
+   *  - Pure audiobook: AudioNavigator already initialized in openPublication — seek only.
+   *  - Media Overlay EPUB: lazy-initialize MediaOverlayNavigator, then seek.
    */
   public async audioEnable(prefsJson: string, fromLocatorJson?: string): Promise<void> {
     log.info("audioEnable");
@@ -1645,12 +1646,10 @@ class _ReadiumReader {
         // Must await: callers chain play() on this promise, and a play() that
         // lands while upstream go() still has _isNavigating true is swallowed
         // by its DOM "play" guard, so position polling never restarts.
-        await this._seekAudioAndResume(locator, true);
+        await this._seekAudioAndResume(locator, false);
         return;
       }
-      // Use the safe restart path so polling resumes even when we're already at
-      // the current cue/position (upstream same-position seek quirk).
-      await this._seekAudioAndResume(this._audioNav.currentLocator, true);
+      await this._seekAudioAndResume(this._audioNav.currentLocator, false);
       return;
     }
 
@@ -1678,7 +1677,7 @@ class _ReadiumReader {
         const mappedStart = fromLocator
           ? textLocatorToAudioLocator(this._syncItems, fromLocator, true, false)
           : undefined;
-        await this._seekAudioAndResume(mappedStart ?? nav.currentLocator, true);
+        await this._seekAudioAndResume(mappedStart ?? nav.currentLocator, false);
         if (!this._comicNav && this._preventMOColumnBreaks) this._injectMOBreakCSSOnIframes();
       }
       return;
@@ -1712,7 +1711,7 @@ class _ReadiumReader {
         const mappedStart = anchored
           ? textLocatorToAudioLocator(this._syncItems, anchored, true, true)
           : undefined;
-        await this._seekAudioAndResume(mappedStart ?? nav.currentLocator, true);
+        await this._seekAudioAndResume(mappedStart ?? nav.currentLocator, false);
         if (this._preventMOColumnBreaks) this._injectMOBreakCSSOnIframes();
       }
       return;
@@ -1738,7 +1737,7 @@ class _ReadiumReader {
       const nav = this._audioNav as AudioNavigator | undefined;
       if (nav) {
         this._stoppedAudioLocator = undefined;
-        await this._seekAudioAndResume(fromLocator ?? nav.currentLocator, true);
+        await this._seekAudioAndResume(fromLocator ?? nav.currentLocator, false);
       }
       return;
     }

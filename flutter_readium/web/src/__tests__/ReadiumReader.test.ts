@@ -180,7 +180,7 @@ describe("audio stop lifecycle", () => {
         expect(create).toHaveBeenCalledTimes(1);
         expect(create.mock.calls[0][7]).toBeDefined();
         expect((reader as any)._audioNav).toBe(audioNav);
-        expect(audioNav.play).toHaveBeenCalledTimes(1);
+        expect(audioNav.play).not.toHaveBeenCalled();
       } finally {
         if (savedWindow === undefined) delete (globalThis as any).window;
         else (globalThis as any).window = savedWindow;
@@ -237,7 +237,7 @@ describe("audio stop lifecycle", () => {
         expect(create.mock.calls[0][7]).toBeDefined();
         expect((reader as any)._audioNav).toBe(audioNav);
         expect((reader as any)._stoppedAudioLocator).toBeUndefined();
-        expect(audioNav.play).toHaveBeenCalledTimes(1);
+        expect(audioNav.play).not.toHaveBeenCalled();
       } finally {
         if (savedWindow === undefined) delete (globalThis as any).window;
         else (globalThis as any).window = savedWindow;
@@ -532,7 +532,8 @@ describe("audioEnable restore sequencing", () => {
     await enabling;
 
     expect(settled).toBe(true);
-    expect(audioNav.play).toHaveBeenCalledTimes(1);
+    // audioEnable only prepares playback, as on iOS and Android; the client plays.
+    expect(audioNav.play).not.toHaveBeenCalled();
   });
 });
 
