@@ -28,6 +28,7 @@ import org.readium.r2.shared.publication.Link
 import org.readium.r2.shared.publication.Locator
 import org.readium.r2.shared.publication.Manifest
 import org.readium.r2.shared.publication.Publication
+import org.readium.r2.shared.publication.epub.pageList
 import org.readium.r2.shared.publication.html.cssSelector
 import org.readium.r2.shared.publication.services.content.Content
 import org.readium.r2.shared.publication.services.content.content
@@ -571,6 +572,8 @@ suspend fun Publication.makeSyncAudiobook(): Pair<Publication, List<FlutterMedia
             getMediaOverlays()
         }
     if (mediaOverlays == null) return Pair(this, null)
+    val mediaOverlaysWithPages =
+        mediaOverlays.withPhysicalPages(pageList, pageBreakDocumentIds(mediaOverlays))
 
     val manifest =
         Manifest(
@@ -578,12 +581,146 @@ suspend fun Publication.makeSyncAudiobook(): Pair<Publication, List<FlutterMedia
             metadata = metadata.copy(conformsTo = setOf(Publication.Profile.AUDIOBOOK)),
             resources = resources,
             links = links,
-            readingOrder = mediaOverlays.toAudioReadingOrder(),
+            readingOrder = mediaOverlaysWithPages.toAudioReadingOrder(),
         )
 
     val pseudoPublication = Publication.Builder(manifest, container).build()
-    return Pair(pseudoPublication, mediaOverlays)
+    return Pair(pseudoPublication, mediaOverlaysWithPages)
 }
+
+/**
+ * Element ids in document order for every narrated text file that holds a page break without a
+ * narration cue, keyed by [FlutterMediaOverlayItem.textFile]. Other files are not read, since
+ * the cued page breaks already give the page.
+ */
+private suspend fun Publication.pageBreakDocumentIds(overlays: List<FlutterMediaOverlay?>): Map<String, List<String>> {
+    val textFiles =
+        overlays
+            .textFilesWithUncuedPageBreaks(pageList)
+            .mapNotNull { textFile -> Url.invoke(textFile)?.let { textFile to it } }
+    if (textFiles.isEmpty()) return emptyMap()
+
+    return coroutineScope {
+        val gate = Semaphore(permits = mediaOverlayFetchConcurrency)
+        textFiles
+            .map { (textFile, url) ->
+                async(Dispatchers.IO) {
+                    gate.withPermit { xhtmlIdTree(url)?.let { textFile to it.ids.toList() } }
+                }
+            }.awaitAll()
+            .filterNotNull()
+            .toMap()
+    }
+}
+
+/**
+ * The narrated text files holding a labelled [pageList] entry that no narration item points at.
+ */
+fun List<FlutterMediaOverlay?>.textFilesWithUncuedPageBreaks(pageList: List<Link>): List<String> {
+    val pageBreaks =
+        pageList.mapNotNull { link ->
+            val url = link.href.resolve()
+            val id = url.fragment?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            if (link.title.isNullOrEmpty()) return@mapNotNull null
+            url.removeFragment() to id
+        }
+    if (pageBreaks.isEmpty()) return emptyList()
+
+    val cuedIdsByFile =
+        flatMap { it?.items.orEmpty() }.groupBy({ it.textFile }, { it.textId }).mapValues { it.value.toSet() }
+    return cuedIdsByFile.mapNotNull { (textFile, cuedIds) ->
+        val url = Url.invoke(textFile) ?: return@mapNotNull null
+        textFile.takeIf { pageBreaks.any { (file, id) -> file.isEquivalent(url) && id !in cuedIds } }
+    }
+}
+
+/**
+ * Sets [FlutterMediaOverlayItem.physicalPage] on every item to the label of the latest page
+ * break in [pageList] at or before it. Text before the first page break in a file gets the last
+ * page break of the earlier files. Returns the overlays unchanged when [pageList] is empty.
+ *
+ * [documentIds] maps a text file to its element ids in document order, so a page break without
+ * a narration cue still applies to the text after it. Without an entry, only a narrated page
+ * break advances the page.
+ */
+fun List<FlutterMediaOverlay?>.withPhysicalPages(
+    pageList: List<Link>,
+    documentIds: Map<String, List<String>> = emptyMap(),
+): List<FlutterMediaOverlay?> {
+    val pages =
+        pageList.mapNotNull { link ->
+            val url = link.href.resolve()
+            val id = url.fragment?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val title = link.title?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            PageBreak(url.removeFragment(), id, title)
+        }
+    if (pages.isEmpty()) return this
+
+    val pagesByFile = mutableMapOf<String, Map<String, String>>()
+
+    fun pagesIn(textFile: String): Map<String, String> =
+        pagesByFile.getOrPut(textFile) {
+            val file = Url.invoke(textFile) ?: return@getOrPut emptyMap()
+            pages.filter { it.file.isEquivalent(file) }.associate { it.id to it.title }
+        }
+
+    // Per text file: each element id mapped to the latest page break at or before it in that file.
+    val pageAtIdByFile = mutableMapOf<String, Map<String, String?>>()
+
+    fun pageAtId(textFile: String): Map<String, String?>? {
+        val ids = documentIds[textFile] ?: return null
+        return pageAtIdByFile.getOrPut(textFile) {
+            val breaks = pagesIn(textFile)
+            var latest: String? = null
+            ids.associateWith { id -> breaks[id]?.also { latest = it } ?: latest }
+        }
+    }
+
+    // The page at the start of a file, so a page break after the last narrated item of an earlier
+    // file still counts. pageList is in reading order, which also covers files without narration.
+    fun pageAtStart(
+        textFile: String,
+        previousFile: String?,
+        current: String?,
+    ): String? {
+        val file = Url.invoke(textFile)
+        val first = file?.let { pages.indexOfFirst { page -> page.file.isEquivalent(it) } } ?: -1
+        if (first >= 0) return pages.getOrNull(first - 1)?.title
+        val previous = previousFile?.let { Url.invoke(it) }
+        val last = previous?.let { pages.indexOfLast { page -> page.file.isEquivalent(it) } } ?: -1
+        return if (last >= 0) pages[last].title else current
+    }
+
+    var currentPage: String? = null
+    var currentFile: String? = null
+    return map { overlay ->
+        overlay?.copy(
+            items =
+                overlay.items.map { item ->
+                    val inDocument = pageAtId(item.textFile)
+                    val page =
+                        if (inDocument != null && item.textId in inDocument) {
+                            inDocument[item.textId]
+                        } else {
+                            pagesIn(item.textFile)[item.textId]
+                        }
+                    if (page != null) {
+                        currentPage = page
+                    } else if (item.textFile != currentFile) {
+                        currentPage = pageAtStart(item.textFile, currentFile, currentPage)
+                    }
+                    currentFile = item.textFile
+                    item.copy(physicalPage = currentPage)
+                },
+        )
+    }
+}
+
+private data class PageBreak(
+    val file: Url,
+    val id: String,
+    val title: String,
+)
 
 /**
  * Builds the audiobook reading order from every audio resource referenced by sync narration.
@@ -824,6 +961,17 @@ fun Locator.copyWithTocHref(tocUrl: Url?): Locator {
     if (tocUrl == null) return copy()
 
     return this.copyWithAdditionalLocations(mapOf(tocHrefLocationKey to tocUrl.toString()))
+}
+
+private val physicalPageLocationKey = "physicalPage"
+
+/**
+ * Add a physicalPage label to Locator.locations.otherLocations.
+ */
+fun Locator.copyWithPhysicalPage(physicalPage: String?): Locator {
+    if (physicalPage.isNullOrEmpty()) return this
+
+    return this.copyWithAdditionalLocations(mapOf(physicalPageLocationKey to physicalPage))
 }
 
 /**

@@ -208,9 +208,14 @@ struct FlutterMediaOverlayItem {
   
   let tocTitle: String?
   let tocHref: String?
+
+  /// Label of the latest physical page break at or before this item, e.g. "42" or "iv".
+  /// Nil when no page break precedes the item or the publication has no pageList.
+  let physicalPage: String?
   
-  init(audio: String, text: String, position: Int, tocTitle: String? = nil, tocHref: String? = nil, readingOrderDuration: TimeInterval? = nil) {
+  init(audio: String, text: String, position: Int, tocTitle: String? = nil, tocHref: String? = nil, readingOrderDuration: TimeInterval? = nil, physicalPage: String? = nil) {
     self.audio = audio
+    self.physicalPage = physicalPage
     self.text = text
     self.position = position
     self.tocTitle = tocTitle
@@ -237,7 +242,11 @@ struct FlutterMediaOverlayItem {
   }
   
   func copyWith(tocTitle: String?, tocHref: String?) -> FlutterMediaOverlayItem {
-    return FlutterMediaOverlayItem(audio: audio, text: text, position: position, tocTitle: tocTitle, tocHref: tocHref, readingOrderDuration: readingOrderDuration)
+    return FlutterMediaOverlayItem(audio: audio, text: text, position: position, tocTitle: tocTitle, tocHref: tocHref, readingOrderDuration: readingOrderDuration, physicalPage: physicalPage)
+  }
+
+  func copyWith(physicalPage: String?) -> FlutterMediaOverlayItem {
+    return FlutterMediaOverlayItem(audio: audio, text: text, position: position, tocTitle: tocTitle, tocHref: tocHref, readingOrderDuration: readingOrderDuration, physicalPage: physicalPage)
   }
   
   static func == (lhs: FlutterMediaOverlayItem, rhs: FlutterMediaOverlayItem) -> Bool {
@@ -278,6 +287,9 @@ struct FlutterMediaOverlayItem {
     }
     if (tocHref != nil) {
       locator.locations.otherLocations["tocHref"] = .string(tocHref!)
+    }
+    if let physicalPage, !physicalPage.isEmpty {
+      locator.locations.otherLocations["physicalPage"] = .string(physicalPage)
     }
     return locator
   }
@@ -324,5 +336,114 @@ struct FlutterMediaOverlayItem {
       let text  = json["text"]  as? String, !text.isEmpty
     else { return nil }
     return FlutterMediaOverlayItem(audio: audio, text: text, position: position, tocTitle: title, tocHref: atTocHref, readingOrderDuration: readingOrderDuration)
+  }
+}
+
+extension Array where Element == FlutterMediaOverlay {
+  /// Sets `physicalPage` on every item to the label of the latest page break in `pageList`
+  /// at or before it. Text before the first page break in a file gets the last page break of the
+  /// earlier files. Returns the overlays unchanged when `pageList` has no usable page breaks.
+  ///
+  /// `documentIds` maps a text file to its element ids in document order, so a page break without
+  /// a narration cue still applies to the text after it. Without an entry, only a narrated page
+  /// break advances the page.
+  func withPhysicalPages(_ pageList: [Link], documentIds: [String: [String]] = [:]) -> [FlutterMediaOverlay] {
+    var pages: [(file: String, id: String, title: String)] = []
+    for link in pageList {
+      let parts = link.href.split(separator: "#", maxSplits: 1).map(String.init)
+      guard parts.count == 2, !parts[1].isEmpty,
+            let title = link.title, !title.isEmpty else { continue }
+      pages.append((file: Self.normalizedPath(parts[0]), id: parts[1], title: title))
+    }
+    if pages.isEmpty { return self }
+
+    var pagesByFile: [String: [String: String]] = [:]
+    func pagesIn(_ textFile: String) -> [String: String] {
+      if let cached = pagesByFile[textFile] { return cached }
+      let file = Self.normalizedPath(textFile)
+      var result: [String: String] = [:]
+      for page in pages where page.file == file && result[page.id] == nil {
+        result[page.id] = page.title
+      }
+      pagesByFile[textFile] = result
+      return result
+    }
+
+    // Per text file: each element id mapped to the latest page break at or before it in that file.
+    var pageAtIdByFile: [String: [String: String?]] = [:]
+    func pageAtId(_ textFile: String) -> [String: String?]? {
+      guard let ids = documentIds[textFile] else { return nil }
+      if let cached = pageAtIdByFile[textFile] { return cached }
+      let breaks = pagesIn(textFile)
+      var latest: String?
+      var result: [String: String?] = [:]
+      for id in ids {
+        if let title = breaks[id] { latest = title }
+        result[id] = .some(latest)
+      }
+      pageAtIdByFile[textFile] = result
+      return result
+    }
+
+    // The page at the start of a file, so a page break after the last narrated item of an earlier
+    // file still counts. pageList is in reading order, which also covers files without narration.
+    func pageAtStart(of textFile: String, after previousFile: String?, current: String?) -> String? {
+      let file = Self.normalizedPath(textFile)
+      if let first = pages.firstIndex(where: { $0.file == file }) {
+        return first > 0 ? pages[first - 1].title : nil
+      }
+      if let previousFile {
+        let previous = Self.normalizedPath(previousFile)
+        if let last = pages.lastIndex(where: { $0.file == previous }) {
+          return pages[last].title
+        }
+      }
+      return current
+    }
+
+    var currentPage: String?
+    var currentFile: String?
+    return map { overlay in
+      let items = overlay.items.map { item -> FlutterMediaOverlayItem in
+        let page: String?
+        if let inDocument = pageAtId(item.textFile), let entry = inDocument[item.textId] {
+          page = entry
+        } else {
+          page = pagesIn(item.textFile)[item.textId]
+        }
+        if let page {
+          currentPage = page
+        } else if item.textFile != currentFile {
+          currentPage = pageAtStart(of: item.textFile, after: currentFile, current: currentPage)
+        }
+        currentFile = item.textFile
+        return item.copyWith(physicalPage: currentPage)
+      }
+      return FlutterMediaOverlay(items: items, readingOrderDuration: overlay.readingOrderDuration, narrationContainerTocHrefs: overlay.narrationContainerTocHrefs)
+    }
+  }
+
+  /// The narrated text files holding a labelled `pageList` entry that no narration item points at.
+  func textFilesWithUncuedPageBreaks(_ pageList: [Link]) -> [String] {
+    var uncued: [String: Set<String>] = [:]
+    for link in pageList {
+      let parts = link.href.split(separator: "#", maxSplits: 1).map(String.init)
+      guard parts.count == 2, !parts[1].isEmpty, let title = link.title, !title.isEmpty else { continue }
+      uncued[Self.normalizedPath(parts[0]), default: []].insert(parts[1])
+    }
+    if uncued.isEmpty { return [] }
+
+    var cuedIdsByFile: [String: Set<String>] = [:]
+    for item in flatMap(\.items) {
+      cuedIdsByFile[item.textFile, default: []].insert(item.textId)
+    }
+    return cuedIdsByFile.keys.sorted().filter { textFile in
+      guard let pageIds = uncued[Self.normalizedPath(textFile)] else { return false }
+      return !pageIds.isSubset(of: cuedIdsByFile[textFile] ?? [])
+    }
+  }
+
+  static func normalizedPath(_ path: String) -> String {
+    path.hasPrefix("/") ? String(path.dropFirst()) : path
   }
 }

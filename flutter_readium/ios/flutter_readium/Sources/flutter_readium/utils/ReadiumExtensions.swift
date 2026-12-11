@@ -148,13 +148,47 @@ extension Publication {
   }
 
   func getSyncNarrationMediaOverlays() async -> [FlutterMediaOverlay]? {
+    let overlays: [FlutterMediaOverlay]?
     if (containsGuidedNavigationMediaOverlays) {
-      return await getGuidedNavigationMediaOverlays()
+      overlays = await getGuidedNavigationMediaOverlays()
     }
     else if (containsSyncNarration) {
-      return await getMediaOverlays()
+      overlays = await getMediaOverlays()
     }
-    return nil
+    else {
+      return nil
+    }
+    guard let overlays else { return nil }
+    let documentIds = await pageBreakDocumentIds(overlays)
+    return overlays.withPhysicalPages(pageList, documentIds: documentIds)
+  }
+
+  /// Element ids in document order for every narrated text file that holds a page break without a
+  /// narration cue, keyed by `FlutterMediaOverlayItem.textFile`. Other files are not read, since
+  /// the cued page breaks already give the page.
+  private func pageBreakDocumentIds(_ overlays: [FlutterMediaOverlay]) async -> [String: [String]] {
+    var pending = overlays.textFilesWithUncuedPageBreaks(pageList).makeIterator()
+    return await withTaskGroup(of: (String, [String])?.self) { group in
+      let maxConcurrentReads = 8
+      func readNext() -> Bool {
+        guard let textFile = pending.next() else { return false }
+        group.addTask {
+          guard let tree = await self.xhtmlIdTree(hrefRelativePath: textFile) else { return nil }
+          return (textFile, tree.ids)
+        }
+        return true
+      }
+      for _ in 0..<maxConcurrentReads where !readNext() { break }
+
+      var result: [String: [String]] = [:]
+      while let entry = await group.next() {
+        if let (textFile, ids) = entry {
+          result[textFile] = ids
+        }
+        _ = readNext()
+      }
+      return result
+    }
   }
 
   func getMediaOverlays() async -> [FlutterMediaOverlay]? {
