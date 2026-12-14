@@ -4,7 +4,7 @@ import {
   AudioNavigatorListeners,
 } from "@readium/navigator";
 import { getTime, Locator, LocatorLocations } from "@readium/shared";
-import { findAudioTocLink, flattenToc, withTocHref } from "./locatorEnrich";
+import { findAudioTocLink, flattenToc, withTocLink } from "./locatorEnrich";
 import { createLogger } from "../utils/ReadiumPluginLogger";
 import { ReadiumPublication, findLinkByHref } from "../utils/ReadiumExtensions";
 import { audioPreferencesFromJson } from "../preferences/FlutterAudioPreferences";
@@ -213,11 +213,8 @@ export function makePlainAudioLocatorEnricher(
     const timed = withPlaybackTime(locator, publication, nav);
     const withProgression = withTotalProgression(timed, computeTotalProgression(timed));
     const tocLink = findAudioTocLink(locator.href, getTime(timed.locations), flatToc, publication.baseURL);
-    const title =
-      tocLink?.title ??
-      findLinkByHref(publication.readingOrder.items, locator.href)?.title ??
-      locator.title;
-    return withTocHref(new Locator({ ...withProgression, title }), tocLink?.href);
+    const title = findLinkByHref(publication.readingOrder.items, locator.href)?.title ?? locator.title;
+    return withTocLink(new Locator({ ...withProgression, title }), tocLink);
   };
 }
 
