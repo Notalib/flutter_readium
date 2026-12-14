@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_readium/flutter_readium.dart';
@@ -667,6 +669,73 @@ void main() {
           await harness.readium.pause();
         });
 
+        // Regression: a paused goToLocator published the requested locator as given. One built
+        // from a ToC link has only `t=`, so the state lacked progression until playback resumed.
+        testWidgets('paused goToLocator publishes a locator with progressions', (_) async {
+          final path = harness.fixturePath(
+            FixtureKeys.audiobook,
+            reason: 'Fixture ${FixtureKeys.audiobook} missing from asset bundle',
+          );
+          final pub = await harness.readium.openPublication(path);
+          expect(pub.readingOrder.length, greaterThanOrEqualTo(2));
+
+          final states = <ReadiumTimebasedState>[];
+          final sub = harness.readium.onTimebasedPlayerStateChanged.listen(states.add);
+          addTearDown(sub.cancel);
+
+          await harness.readium.audioEnable(prefs: AudioPreferences(speed: 1.0));
+          // Play, then pause, as a reader does before skipping a chapter.
+          await harness.readium.play(null);
+          await waitUntil(
+            () => states.any(
+              (s) => s.state == TimebasedState.playing && (s.currentOffset ?? Duration.zero) > Duration.zero,
+            ),
+            timeout: const Duration(seconds: 10),
+            reason: 'Never reached playing state',
+          );
+          await harness.readium.pause();
+          await waitUntil(
+            () => states.last.state == TimebasedState.paused,
+            timeout: const Duration(seconds: 10),
+            reason: 'pause() did not produce a paused state',
+          );
+
+          final secondLink = pub.readingOrder[1];
+          final navigated = await harness.readium.goToLocator(
+            Locator(
+              href: secondLink.href,
+              type: secondLink.type ?? 'audio/mpeg',
+              locations: const Locations(position: 2, fragments: ['t=0']),
+            ),
+          );
+          expect(navigated, isTrue);
+
+          await waitUntil(
+            () => states.any(
+              (state) =>
+                  state.state == TimebasedState.paused &&
+                  state.currentLocator?.href == secondLink.href &&
+                  state.currentLocator?.locations?.progression != null,
+            ),
+            timeout: const Duration(seconds: 10),
+            reason: 'Never reported the second track paused with a progression',
+          );
+
+          // The player's own locator arrives once the track loads; every state before that is
+          // what an app reads for a bookmark made right after the skip.
+          final incomplete = states
+              .map((state) => state.currentLocator)
+              .where(
+                (locator) =>
+                    locator?.href == secondLink.href &&
+                    (locator?.locations?.progression == null ||
+                        locator?.locations?.totalProgression == null ||
+                        locator?.locations?.tocHref == null),
+              )
+              .toList();
+          expect(incomplete, isEmpty, reason: 'States after goToLocator lacked progression or tocHref');
+        });
+
         testWidgets('pause and backward seek do not trigger false stall recovery', (_) async {
           await harness.readium.setAudioRecoveryPolicy(
             const AudioRecoveryPolicy(
@@ -929,6 +998,88 @@ void main() {
 
           await harness.readium.pause();
         });
+
+        testWidgets(
+          'Narration restores saved positions across audio files sharing XHTML',
+          (tester) async {
+            final path = harness.fixturePath(FixtureKeys.multiAudioResume);
+            final states = <ReadiumTimebasedState>[];
+            final sub = harness.readium.onTimebasedPlayerStateChanged.listen(states.add);
+            addTearDown(sub.cancel);
+
+            Future<({Locator locator, Duration offset})> pauseAtTextPosition({String? selector}) async {
+              await waitWithPump(
+                tester,
+                () =>
+                    states.isNotEmpty &&
+                    states.last.state == TimebasedState.playing &&
+                    states.last.currentLocator?.href.endsWith('chapter.xhtml') == true &&
+                    states.last.currentLocator?.locations?.cssSelector != null &&
+                    (selector == null || states.last.currentLocator?.locations?.cssSelector == selector) &&
+                    states.last.currentOffset != null,
+                timeout: const Duration(seconds: 30),
+                reason: 'Narration did not report a playing text position',
+                diagnostics: () => 'states=${states.map((state) => state.toJson()).toList()}',
+              );
+              final state = states.last;
+              await harness.readium.pause();
+              return (locator: state.currentLocator!, offset: state.currentOffset!);
+            }
+
+            await harness.readium.openPublication(path);
+            await harness.readium.audioEnable(prefs: AudioPreferences(speed: 1.0));
+            await harness.readium.play(null);
+            await pauseAtTextPosition(selector: '#first');
+
+            for (final track in ['second', 'third']) {
+              states.clear();
+              // Set up the bookmark with an audio URI so this seek does not use text restoration.
+              expect(
+                await harness.readium.goToLocator(
+                  Locator(
+                    href: '$track.mp3',
+                    type: 'audio/mpeg',
+                    locations: const Locations(fragments: ['t=4']),
+                  ),
+                ),
+                isTrue,
+              );
+              await harness.readium.play(null);
+              final original = await pauseAtTextPosition(selector: '#$track');
+              expect(
+                original.locator.locations?.cssSelector,
+                '#$track',
+                reason: 'Bookmark setup selected the wrong track',
+              );
+              expect(original.locator.locations?.timeFragment, isNotNull);
+              expect(original.locator.locations?.progression, isNotNull);
+              var bookmark = jsonEncode(original.locator.toJson());
+
+              for (var cycle = 1; cycle <= 3; cycle++) {
+                await harness.readium.closePublication();
+                states.clear();
+                final saved = Locator.fromJson(jsonDecode(bookmark) as Map<String, dynamic>)!;
+                await harness.readium.openPublication(path);
+                await harness.readium.audioEnable(prefs: AudioPreferences(speed: 1.0), fromLocator: saved);
+                await harness.readium.play(null);
+                final restored = await pauseAtTextPosition();
+
+                expect(
+                  restored.locator.locations?.cssSelector,
+                  '#$track',
+                  reason: 'Reopen $cycle restored the wrong audio track for the shared XHTML resource',
+                );
+                expect(
+                  restored.offset,
+                  greaterThanOrEqualTo(original.offset - const Duration(milliseconds: 500)),
+                  reason:
+                      'Reopen $cycle moved backward from the original position for $track: ${original.offset} -> ${restored.offset}',
+                );
+                bookmark = jsonEncode(restored.locator.toJson());
+              }
+            }
+          },
+        );
 
         // Exercises the media-overlay goToLocator path end to end: a paused cross-chapter jump
         // routes through seek(toLocator:) -> goBounded (the timeout-bounded wrapper that also

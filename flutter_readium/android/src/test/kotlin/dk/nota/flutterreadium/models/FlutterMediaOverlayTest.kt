@@ -536,4 +536,77 @@ internal class FlutterMediaOverlayTest {
         assertEquals("starting", overlay.findItemFromLocator(locator("track.mp3", "t=16"), allowResourceFallback = false)?.textId)
         assertNull(overlay.findItemInRange("track.mp3", 18.0))
     }
+
+    private fun cue(
+        audio: String,
+        text: String = "chapter.xhtml#target",
+    ) = FlutterMediaOverlayItem(audio, text, 1, null, "", 36.0)
+
+    private fun anchorLocator(
+        href: String = "chapter.xhtml",
+        fragments: List<String> = listOf("t=4"),
+        selector: String? = "#target",
+        mediaType: MediaType = MediaType.XHTML,
+    ) = Locator(
+        Url(href)!!,
+        mediaType,
+        locations =
+            Locator.Locations(
+                fragments = fragments,
+                otherLocations = selector?.let { mapOf("cssSelector" to it) }.orEmpty(),
+            ),
+    )
+
+    @Test
+    fun textIdMustIdentifyExactlyOneAudioFile() {
+        val first = cue("first.mp3#t=0,12")
+        val second = cue("second.mp3#t=0,12")
+        val cases =
+            listOf(
+                Triple("unique", listOf(cue("first.mp3#t=0,12", "chapter.xhtml#other"), second), "second.mp3"),
+                Triple("ambiguous", listOf(first, second), null),
+                Triple("missing", listOf(cue("first.mp3#t=0,12", "chapter.xhtml#other")), null),
+                Triple("multiple cues in one file", listOf(second, cue("second.mp3#t=5,12")), "second.mp3"),
+                Triple("same ID in another resource", listOf(first, cue("second.mp3#t=0,12", "other.xhtml#target")), "first.mp3"),
+            )
+        for ((name, items, expected) in cases) {
+            val overlays = items.map { FlutterMediaOverlay(listOf(it)) }
+            assertEquals(name, expected, FlutterMediaOverlay.findUnambiguousItemFromTextId(overlays, anchorLocator())?.audioFile)
+        }
+    }
+
+    @Test
+    fun cssSelectorAndBothFragmentFormsIdentifyTheSameTrack() {
+        val overlays = listOf(FlutterMediaOverlay(listOf(cue("second.mp3#t=0,12"))))
+        val cases =
+            listOf(
+                anchorLocator(),
+                anchorLocator(fragments = listOf("target", "t=4"), selector = null),
+                anchorLocator(fragments = listOf("#target", "t=4"), selector = null),
+                anchorLocator(fragments = listOf("other", "t=4")),
+            )
+        for (request in cases) {
+            assertEquals("second.mp3", FlutterMediaOverlay.findUnambiguousItemFromTextId(overlays, request)?.audioFile)
+        }
+    }
+
+    @Test
+    fun textIdMatchingIgnoresQueryAndHrefFragmentAndNormalizesPaths() {
+        val overlays = listOf(FlutterMediaOverlay(listOf(cue("second.mp3#t=0,12", "EPUB/my%20chapter.xhtml#target"))))
+        for (href in listOf("EPUB/my%20chapter.xhtml", "EPUB/./my%20chapter.xhtml?source=bookmark#target")) {
+            val item = FlutterMediaOverlay.findUnambiguousItemFromTextId(overlays, anchorLocator(href = href))
+            assertEquals(href, "second.mp3", item?.audioFile)
+        }
+    }
+
+    @Test
+    fun emptyMissingAndNonHtmlTextIdsLeaveTheFallbackAvailable() {
+        val overlays = listOf(FlutterMediaOverlay(listOf(cue("first.mp3#t=0,12", "chapter.xhtml"))))
+        val requests =
+            listOf(anchorLocator(selector = "#"), anchorLocator(selector = null), anchorLocator(mediaType = MediaType.MP3))
+        for (request in requests) {
+            assertNull(FlutterMediaOverlay.findUnambiguousItemFromTextId(overlays, request))
+        }
+        assertNull(FlutterMediaOverlay.findUnambiguousItemFromTextId(emptyList(), anchorLocator()))
+    }
 }

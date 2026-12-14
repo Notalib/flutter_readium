@@ -19,7 +19,7 @@ import { ReadiumPublication } from "../utils/ReadiumExtensions";
 import { injectDecorationOverrides, navIframeWindows } from "../decorations/decorationFrameUtils";
 import { createLogger } from "../utils/ReadiumPluginLogger";
 import { FontFamilyDeclaration, injectFontFacesIntoWindow } from "../fonts/FontFamilyDeclarations";
-import { enrichWithTotalProgression, enrichWithProgressionEnd } from "./locatorEnrich";
+import { enrichWithTotalProgression, enrichWithProgressionEnd, readingOrderPositions } from "./locatorEnrich";
 import {
   scrollVisibleIframes,
   handleExternalLocator,
@@ -51,7 +51,7 @@ export class FlutterWebPubNavigator {
 
     // The WebPub navigator derives `position` from the resource index in the
     // reading order. Mirror that for `totalProgression`.
-    const totalPositions = publication.readingOrder.items.length;
+    const positions = readingOrderPositions(publication.readingOrder.items, "text/html");
 
     // Trailing-edge debounce — mirrors the same pattern in FlutterEpubNavigator.
     // WebPubNavigator is scroll-only, so positionChanged fires at rAF rate
@@ -81,8 +81,7 @@ export class FlutterWebPubNavigator {
           scrollVisibleIframes(direction);
         }
       },
-      menu: (_show) => {},
-      goProgression: (_shiftKey) => {
+      goProgression: () => {
         nav.goForward(true, () => {});
       },
     });
@@ -100,7 +99,7 @@ export class FlutterWebPubNavigator {
       positionChanged: (_locator: Locator): void => {
         selectionHooks?.onViewChanged();
         emitTextLocatorDebounced(
-          enrichWithProgressionEnd(enrichWithTotalProgression(_locator, totalPositions), nav.viewport)
+          enrichWithProgressionEnd(enrichWithTotalProgression(_locator, positions), nav.viewport)
         );
       },
       tap: function (_e: FrameClickEvent): boolean {
@@ -144,11 +143,11 @@ export class FlutterWebPubNavigator {
       log.info("WebPubNavigator loaded");
     } catch (error) {
       log.error("Failed to load WebPubNavigator:", error);
+      p.destroy();
       throw error;
     }
 
+    p.attachTo(nav);
     setNav(nav);
-
-    p.observe(window);
   }
 }

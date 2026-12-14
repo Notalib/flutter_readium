@@ -744,7 +744,7 @@ public class FlutterReadiumPlugin: NSObject, FlutterPlugin, ReadiumShared.Warnin
         }
         if let tocLink = tocLink {
           locator.locations.otherLocations["tocHref"] = .string(tocLink.href)
-          locator.title = tocLink.title
+          locator.title = tocLink.title ?? locator.title
           Log.navigator.debug("ReadiumTimebasedState: enriched with tocHref: \(String(describing: tocLink.href))")
           state.currentLocator = locator
         }
