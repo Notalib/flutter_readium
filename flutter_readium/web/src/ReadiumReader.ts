@@ -1,7 +1,7 @@
 import "./style.css";
 
 import { AudioNavigator, EpubNavigator, WebPubNavigator } from "@readium/navigator";
-import { getTime, Layout, Link, Locator, Publication } from "@readium/shared";
+import { getTime, Layout, Link, Locator, LocatorLocations, Publication } from "@readium/shared";
 
 // Bridge
 import { ReadiumBridge } from "./bridge/ReadiumBridge";
@@ -1224,9 +1224,10 @@ class _ReadiumReader {
   }
 
   /**
-   * Navigate to an absolute progression (0.0–1.0) within the current publication.
+   * Navigate to a progression (0.0–1.0) within the current resource, as on iOS and Android.
    * - AudioNavigator (audiobook / Media Overlay): seeks to progression × duration.
-   * - EpubNavigator: finds the closest position locator and navigates to it.
+   * - EPUB / WebPub: goes to the progression in the resource the reader shows.
+   * - Comic: a resource is a single image, so the progression spans the publication's pages.
    */
   public goToProgression(progression: number): boolean {
     log.debug("goToProgression", progression);
@@ -1245,13 +1246,31 @@ class _ReadiumReader {
       return true;
     }
 
-    if (this._visualNav && this._positions.length > 0) {
+    // Undefined until the navigator has loaded its first resource.
+    const current: Locator | undefined = this._nav?.currentLocator;
+    if (this._nav && current) {
+      // A fresh locator: upstream go() follows a fragment or cssSelector before the progression.
+      // In the resource already shown it also scrolls only for a progression above 0.
+      const locator = new Locator({
+        href: current.href,
+        type: current.type,
+        locations: new LocatorLocations({ progression: Math.max(progression, Number.MIN_VALUE) }),
+      });
+      this._nav.go(locator, true, (ok) => {
+        if (!ok) {
+          log.warn("goToProgression: navigation failed for", locator.href, progression);
+        }
+      });
+      return true;
+    }
+
+    if (this._comicNav && this._positions.length > 0) {
       const index = Math.min(
         Math.floor(progression * this._positions.length),
         this._positions.length - 1
       );
       const locator = this._positions[index];
-      this._visualNav.go(locator, true, (ok) => {
+      this._comicNav.go(locator, true, (ok) => {
         if (!ok) {
           log.warn("goToProgression: navigation failed for position", index);
         }
@@ -1259,7 +1278,7 @@ class _ReadiumReader {
       return true;
     }
 
-    log.warn("goToProgression: no active navigator or positions available");
+    log.warn("goToProgression: no active navigator");
     return false;
   }
 

@@ -743,6 +743,55 @@ describe("visual-only goTo keeps the in-chapter position", () => {
   });
 });
 
+describe("EPUB goToProgression stays in the current resource", () => {
+  function session() {
+    const reader = new ReadiumReader();
+    const nav = {
+      currentLocator: new Locator({
+        href: "part3.xhtml",
+        type: "application/xhtml+xml",
+        locations: new LocatorLocations({
+          fragments: ["p12"],
+          progression: 0.8,
+          position: 30,
+          otherLocations: new Map([["cssSelector", "#p12"]]),
+        }),
+      }),
+      go: jest.fn((_locator: Locator, _animated: boolean, cb: (ok: boolean) => void) => cb(true)),
+    };
+    // Publication-wide positions must not pull the jump into another resource.
+    const positions = ["part1.xhtml", "part2.xhtml", "part3.xhtml"].map(
+      (href, i) =>
+        new Locator({ href, type: "application/xhtml+xml", locations: new LocatorLocations({ position: i + 1 }) })
+    );
+    Object.assign(reader as any, { _nav: nav, _positions: positions });
+    return { reader, nav };
+  }
+
+  it("goes to the progression in the resource the reader shows", () => {
+    const { reader, nav } = session();
+
+    expect(reader.goToProgression(0.03)).toBe(true);
+
+    const sent: Locator = nav.go.mock.calls[0][0];
+    expect(sent.href).toBe("part3.xhtml");
+    expect(sent.locations.progression).toBe(0.03);
+    // Upstream follows a fragment or cssSelector first, so the current one must not be sent.
+    expect(sent.locations.fragments).toEqual([]);
+    expect(sent.locations.otherLocations).toBeUndefined();
+  });
+
+  it("sends a progression above 0 for the start, which upstream would ignore", () => {
+    const { reader, nav } = session();
+
+    expect(reader.goToProgression(0)).toBe(true);
+
+    const sent: Locator = nav.go.mock.calls[0][0];
+    expect(sent.locations.progression).toBeGreaterThan(0);
+    expect(sent.locations.progression).toBeLessThan(1e-9);
+  });
+});
+
 describe("comic narration mode", () => {
   function comicWindow() {
     const calls: string[] = [];
