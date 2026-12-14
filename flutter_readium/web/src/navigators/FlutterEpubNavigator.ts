@@ -10,7 +10,7 @@ import {
   EpubNavigatorConfiguration,
   WebPubNavigator,
 } from "@readium/navigator";
-import { Locator, LocatorLocations, Link, TimelineItem } from "@readium/shared";
+import { Locator, LocatorLocations, TimelineItem } from "@readium/shared";
 import Peripherals from "../utils/Peripherals";
 import {
   defaults,
@@ -34,8 +34,9 @@ import {
 import { tryBuildImageTapPayload } from "../utils/ImageTapDetector";
 import {
   enrichWithTotalProgression,
-  enrichWithTocHref,
+  enrichWithToc,
   flattenToc,
+  readingOrderPositions,
 } from "./locatorEnrich";
 import {
   scrollVisibleIframes,
@@ -77,18 +78,7 @@ export class FlutterEpubNavigator {
 
     if (positions.length === 0) {
       log.warn("No positions from manifest, falling back to readingOrder");
-      positions = publication.manifest.readingOrder.items.map(
-        (link: Link, index: number) => {
-          return new Locator({
-            href: link.href,
-            type: link.type ?? "text/html",
-            title: link.title,
-            locations: new LocatorLocations({
-              position: index + 1,
-            }),
-          });
-        }
-      );
+      positions = readingOrderPositions(publication.manifest.readingOrder.items, "text/html");
     }
 
     const preferences = initializeEpubPreferencesFromString(preferencesJsonString);
@@ -104,7 +94,6 @@ export class FlutterEpubNavigator {
       }, TEXT_LOCATOR_DEBOUNCE_MS);
     };
 
-    const totalPositions = positions.length;
     const flatTocItems = flattenToc(publication.manifest.toc?.items ?? []);
     log.debug(`TOC flattened: ${flatTocItems.length} entries, positions: ${positions.length}`);
 
@@ -166,8 +155,8 @@ export class FlutterEpubNavigator {
       positionChanged: (_locator: Locator): void => {
         selectionHooks?.onViewChanged();
         emitTextLocatorDebounced(
-          enrichWithTocHref(
-            enrichWithTotalProgression(_locator, totalPositions),
+          enrichWithToc(
+            enrichWithTotalProgression(_locator, positions),
             flatTocItems
           )
         );

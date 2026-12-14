@@ -19,7 +19,7 @@ import { ReadiumPublication } from "../utils/ReadiumExtensions";
 import { injectDecorationOverrides, navIframeWindows } from "../decorations/decorationFrameUtils";
 import { createLogger } from "../utils/ReadiumPluginLogger";
 import { FontFamilyDeclaration, injectFontFacesIntoWindow } from "../fonts/FontFamilyDeclarations";
-import { enrichWithTotalProgression } from "./locatorEnrich";
+import { enrichWithTotalProgression, readingOrderPositions } from "./locatorEnrich";
 import {
   scrollVisibleIframes,
   handleExternalLocator,
@@ -51,7 +51,7 @@ export class FlutterWebPubNavigator {
 
     // The WebPub navigator derives `position` from the resource index in the
     // reading order. Mirror that for `totalProgression`.
-    const totalPositions = publication.readingOrder.items.length;
+    const positions = readingOrderPositions(publication.readingOrder.items, "text/html");
 
     // Trailing-edge debounce — mirrors the same pattern in FlutterEpubNavigator.
     // WebPubNavigator is scroll-only, so positionChanged fires at rAF rate
@@ -98,7 +98,7 @@ export class FlutterWebPubNavigator {
       },
       positionChanged: (_locator: Locator): void => {
         selectionHooks?.onViewChanged();
-        emitTextLocatorDebounced(enrichWithTotalProgression(_locator, totalPositions));
+        emitTextLocatorDebounced(enrichWithTotalProgression(_locator, positions));
       },
       tap: function (_e: FrameClickEvent): boolean {
         log.debug("tap event");

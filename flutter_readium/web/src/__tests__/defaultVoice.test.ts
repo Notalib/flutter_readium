@@ -3,6 +3,7 @@
  * Voice lists mirror Chrome on macOS, which lists novelty voices first.
  */
 import { pickDefaultVoice } from "../navigators/defaultVoice";
+import { serializeVoices } from "../preferences/FlutterTTSPreferences";
 
 function voice(name: string, lang: string, extra: Partial<SpeechSynthesisVoice> = {}): SpeechSynthesisVoice {
   return { name, lang, voiceURI: name, default: false, localService: true, ...extra } as SpeechSynthesisVoice;
@@ -70,5 +71,19 @@ describe("pickDefaultVoice", () => {
 
   it("returns undefined when only unsuitable voices speak the language", () => {
     expect(pickDefaultVoice([voice("Albert", "en-US"), voice("Magnus", "da-DK")], "en")).toBeUndefined();
+  });
+});
+
+describe("serializeVoices", () => {
+  afterEach(() => {
+    delete (globalThis as any).speechSynthesis;
+  });
+
+  it("marks the default voice of each language as active", async () => {
+    (globalThis as any).speechSynthesis = { getVoices: () => macVoices };
+
+    const result = JSON.parse(await serializeVoices()) as { name: string; active: boolean }[];
+
+    expect(result.filter((v) => v.active).map((v) => v.name)).toEqual(["Daniel", "Sara (Enhanced)"]);
   });
 });

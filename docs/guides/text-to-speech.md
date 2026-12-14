@@ -29,6 +29,8 @@ for (final v in voices) {
 }
 ```
 
+To show which voice reads when the app has chosen none, use the voice with `active == true` for the book's language. Only web sets this: on Android `active` marks the app's own choice, and iOS leaves it `null`. See [ADR 0003](../adr/0003-tts-default-voice.md).
+
 ## Setting a voice
 
 ```dart

@@ -958,7 +958,7 @@ object ReadiumReader :
 
         // This locator already has a tocHref, add title and return it.
         locator.locations.tocHref?.let { tocHref ->
-            return locator.copy(title = publication.getTitleFromTocHref(tocHref))
+            return locator.copy(title = publication.getTitleFromTocHref(tocHref) ?: locator.title)
         }
 
         val cssSelector =
@@ -998,7 +998,7 @@ object ReadiumReader :
 
         return resultLocator
             .copy(
-                title = tocItem.title,
+                title = tocItem.title ?: resultLocator.title,
             ).copyWithTocHref(tocItem)
     }
 
@@ -1163,7 +1163,7 @@ object ReadiumReader :
                 ?.second ?: return locator
 
         return locator
-            .copy(title = tocEntry.title)
+            .copy(title = tocEntry.title ?: locator.title)
             .copyWithTocHref(tocEntry)
     }
 

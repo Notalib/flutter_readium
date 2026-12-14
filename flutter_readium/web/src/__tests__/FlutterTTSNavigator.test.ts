@@ -1,13 +1,13 @@
 /**
  * Unit tests for FlutterTTSNavigator: the speechSynthesis stall watchdog, where
- * play() starts, and the utterance language.
+ * play() starts, the utterance language, and the locators sent to Dart.
  *
  * The stall itself is not reproducible on healthy hardware — measured start
  * latency is 1-500ms for local and Google network voices alike — so these tests
  * drive a fake speechSynthesis to pin down what happens once it does stall.
  */
 
-import { Locator, TextElement } from "@readium/shared";
+import { Link, Locator, LocatorLocations, TextElement } from "@readium/shared";
 import { FlutterTTSNavigator } from "../navigators/FlutterTTSNavigator";
 import { WebTTSPreferences } from "../preferences/FlutterTTSPreferences";
 
@@ -89,26 +89,37 @@ class FakeSpeechSynthesis {
 
 let synth: FakeSpeechSynthesis;
 let states: string[];
+/** Every timebased state payload sent to Dart. */
+let payloads: any[];
+/** Every text locator sent to Dart. */
+let textLocators: any[];
 
 /** Utterances the navigator spoke, excluding the zero-length priming ones. */
 function realUtterances(): FakeUtterance[] {
   return synth.spoken.filter((u) => u.text !== "");
 }
 
-function makeElement(text: string, href = "chap1.html"): TextElement {
+function makeElement(text: string, href = "chap1.html", progression?: number): TextElement {
   return {
     text,
-    locator: new Locator({ href, type: "text/html" }),
+    locator: new Locator({ href, type: "text/html", locations: new LocatorLocations({ progression }) }),
     segments: [],
   } as unknown as TextElement;
 }
 
 function makeNavigator(
-  options: { initialLocator?: Locator; lang?: string } = {}
+  options: {
+    initialLocator?: Locator;
+    lang?: string;
+    positions?: Locator[];
+    readingOrder?: Link[];
+    toc?: Link[];
+  } = {}
 ): FlutterTTSNavigator {
   const publication = {
     manifest: {
-      toc: undefined,
+      toc: options.toc ? { items: options.toc } : undefined,
+      readingOrder: { items: options.readingOrder ?? [] },
       subcollections: undefined,
       metadata: { languages: ["da"] },
     },
@@ -123,7 +134,8 @@ function makeNavigator(
     null,
     null,
     null,
-    () => options.initialLocator
+    () => options.initialLocator,
+    options.positions
   );
   // The constructor hard-resets the engine; don't count that as recovery.
   synth.cancelCalls = 0;
@@ -140,11 +152,16 @@ beforeEach(() => {
   mockIteratorStarts.length = 0;
   synth = new FakeSpeechSynthesis();
   states = [];
+  payloads = [];
+  textLocators = [];
   (globalThis as any).speechSynthesis = synth;
   (globalThis as any).SpeechSynthesisUtterance = FakeUtterance;
   (globalThis as any).window = {
-    updateTimebasedPlayerState: (json: string) => states.push(JSON.parse(json).state),
-    updateTextLocator: () => {},
+    updateTimebasedPlayerState: (json: string) => {
+      payloads.push(JSON.parse(json));
+      states.push(JSON.parse(json).state);
+    },
+    updateTextLocator: (json: string) => textLocators.push(JSON.parse(json)),
   };
 });
 
@@ -495,5 +512,70 @@ describe("utterance that ends without starting", () => {
     expect(speakNext).toHaveBeenCalledTimes(1);
     expect(realUtterances()).toHaveLength(0);
     expect(synth.cancelCalls).toBe(0);
+  });
+});
+
+describe("Dart-facing locators", () => {
+  function position(href: string, n: number): Locator {
+    return new Locator({ href, type: "text/html", locations: new LocatorLocations({ position: n }) });
+  }
+
+  it("carry position, totalProgression, tocHref and the ToC title while playing", () => {
+    const nav = makeNavigator({
+      positions: [position("chap1.html", 1), position("chap2.html", 2), position("chap2.html", 3), position("chap3.html", 4)],
+      toc: [new Link({ href: "chap2.html#start", title: "Chapter 2" })],
+    });
+    speakElement(nav, makeElement("Hello", "chap2.html"));
+    realUtterances()[0].onstart!();
+
+    const playing = payloads.find((p) => p.state === "playing");
+    expect(playing.currentLocator.href).toBe("chap2.html");
+    expect(playing.currentLocator.title).toBe("Chapter 2");
+    expect(playing.currentLocator.locations).toMatchObject({
+      position: 2,
+      totalProgression: 0.25,
+      tocHref: "chap2.html#start",
+    });
+    // As on native, text locators come from the visual navigator, not from TTS.
+    expect(textLocators).toEqual([]);
+  });
+
+  it("carry the position and title that hold the element's progression", () => {
+    const titled = (n: number, progression: number) =>
+      new Locator({
+        href: "chap2.html",
+        type: "text/html",
+        title: "Chapter 2",
+        locations: new LocatorLocations({ position: n, progression }),
+      });
+    const nav = makeNavigator({
+      positions: [position("chap1.html", 1), titled(2, 0), titled(3, 0.5), position("chap3.html", 4)],
+    });
+    speakElement(nav, makeElement("Hello", "chap2.html", 0.6));
+    realUtterances()[0].onstart!();
+
+    const playing = payloads.find((p) => p.state === "playing");
+    expect(playing.currentLocator.title).toBe("Chapter 2");
+    // chap2.html spans positions 2–3 of 4: (2 - 1 + 0.6 * 2) / 4.
+    expect(playing.currentLocator.locations).toMatchObject({ position: 3, progression: 0.6, totalProgression: 0.55 });
+  });
+
+  it("carry the position on pause", () => {
+    const nav = makeNavigator({ positions: [position("chap1.html", 1), position("chap2.html", 2)] });
+    (nav as any)._currentElement = makeElement("Hello", "chap2.html");
+    nav.pause();
+
+    expect(payloads.at(-1)).toMatchObject({ state: "paused", currentLocator: { locations: { position: 2 } } });
+  });
+
+  it("count reading-order items when the reader has no positions list", () => {
+    const nav = makeNavigator({
+      readingOrder: [new Link({ href: "chap1.html" }), new Link({ href: "chap2.html" })],
+    });
+    speakElement(nav, makeElement("Hello", "chap2.html"));
+    realUtterances()[0].onstart!();
+
+    const playing = payloads.find((p) => p.state === "playing");
+    expect(playing.currentLocator.locations).toMatchObject({ position: 2, totalProgression: 0.5 });
   });
 });

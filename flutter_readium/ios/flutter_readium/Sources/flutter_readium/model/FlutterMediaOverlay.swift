@@ -27,6 +27,26 @@ struct FlutterMediaOverlay {
     items.reduce(0) { $0 + ($1.audioDuration ?? 0.0) }
   }
 
+  /// A text resource can be split over several overlays, one per audio file, and a boundary cue
+  /// can use the preceding audio file. Returns the cue for the locator's text anchor only if every
+  /// matching cue uses one audio file; otherwise nil, so the normal lookup is used.
+  static func unambiguousItemFromTextId(in overlays: [FlutterMediaOverlay], for locator: Locator, baseURL: HTTPURL? = nil) -> FlutterMediaOverlayItem? {
+    guard [MediaType.html, MediaType.xhtml].contains(locator.mediaType),
+          let textId = locator.textId, !textId.isEmpty else { return nil }
+    func resourceHref(_ href: AnyURL) -> String {
+      let clean = href.removingFragment().removingQuery().normalized
+      let resolved = baseURL?.resolve(clean)?.anyURL ?? clean
+      let relative = baseURL?.relativize(resolved)?.anyURL ?? clean
+      return relative.relativeURL?.path.removingPrefix("/") ?? relative.string
+    }
+    let href = resourceHref(locator.href)
+    let candidates = overlays.flatMap(\.items).filter { item in
+      guard let url = AnyURL(string: item.textFile) ?? RelativeURL(epubHREF: item.textFile)?.anyURL else { return false }
+      return item.textId == textId && resourceHref(url) == href
+    }
+    return Set(candidates.map(\.audioFile)).count == 1 ? candidates.first : nil
+  }
+
   func itemInRangeOfTime(_ time: Double, inHref href: String) -> FlutterMediaOverlayItem? {
     if let current = items.first(where: {
       $0.isAudioInRangeOfTime(time, inHref: href)
@@ -62,7 +82,7 @@ struct FlutterMediaOverlay {
       let ownerId = owner.components(separatedBy: "#").dropFirst().first
       guard let index = tree.boundaryOwner(textId: item.textId, ownerId: ownerId,
         tocIds: links.map { $0.href.components(separatedBy: "#").dropFirst().first ?? "" }) else { return item }
-      return item.copyWith(tocTitle: links[index].title, tocHref: links[index].href)
+      return item.copyWith(tocTitle: links[index].title ?? item.tocTitle, tocHref: links[index].href)
     }
     return FlutterMediaOverlay(items: corrected, readingOrderDuration: readingOrderDuration, narrationContainerTocHrefs: narrationContainerTocHrefs)
   }
@@ -70,7 +90,7 @@ struct FlutterMediaOverlay {
   func withTocTitles(_ toc: [Link]) -> FlutterMediaOverlay {
     let enriched = items.map { item -> FlutterMediaOverlayItem in
       guard let match = toc.first(where: { $0.href == item.tocHref }) else { return item }
-      return item.copyWith(tocTitle: match.title, tocHref: match.href)
+      return item.copyWith(tocTitle: match.title ?? item.tocTitle, tocHref: match.href)
     }
     return FlutterMediaOverlay(items: enriched, readingOrderDuration: readingOrderDuration ?? totalDuration, narrationContainerTocHrefs: narrationContainerTocHrefs)
   }
@@ -120,6 +140,7 @@ struct FlutterMediaOverlay {
     _ json: [String: Any],
     atPosition position: Int,
     atTocHref: String? = nil,
+    title: String? = nil,
     readingOrderDuration: TimeInterval? = nil,
     tocHrefs: [String] = []
   ) -> FlutterMediaOverlay? {
@@ -143,7 +164,7 @@ struct FlutterMediaOverlay {
       if hasChildren, let matchingTocHref { containerTocHrefs.insert(matchingTocHref) }
 
       if let item = FlutterMediaOverlayItem.fromJson(
-        obj, atPosition: position, atTocHref: nodeTocHref, readingOrderDuration: readingOrderDuration
+        obj, atPosition: position, atTocHref: nodeTocHref, title: title, readingOrderDuration: readingOrderDuration
       ) {
         acc.append(item)
         if !hasChildren, let matchingTocHref { currentTocHref = matchingTocHref }
@@ -152,6 +173,7 @@ struct FlutterMediaOverlay {
         obj,
         atPosition: position,
         atTocHref: nodeTocHref,
+        title: title,
         readingOrderDuration: readingOrderDuration,
         tocHrefs: tocHrefs
       ) {
@@ -296,12 +318,12 @@ struct FlutterMediaOverlayItem {
   }
   
   // MARK: JSON
-  static func fromJson(_ json: [String: Any], atPosition position: Int, atTocHref: String?, readingOrderDuration: TimeInterval?) -> FlutterMediaOverlayItem? {
+  static func fromJson(_ json: [String: Any], atPosition position: Int, atTocHref: String?, title: String? = nil, readingOrderDuration: TimeInterval?) -> FlutterMediaOverlayItem? {
     guard
       let audio = json["audio"] as? String, !audio.isEmpty,
       let text  = json["text"]  as? String, !text.isEmpty
     else { return nil }
-    return FlutterMediaOverlayItem(audio: audio, text: text, position: position, tocHref: atTocHref, readingOrderDuration: readingOrderDuration)
+    return FlutterMediaOverlayItem(audio: audio, text: text, position: position, tocTitle: title, tocHref: atTocHref, readingOrderDuration: readingOrderDuration)
   }
 }
 
