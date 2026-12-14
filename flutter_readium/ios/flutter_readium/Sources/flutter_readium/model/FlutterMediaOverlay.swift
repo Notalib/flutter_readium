@@ -27,6 +27,26 @@ struct FlutterMediaOverlay {
     items.reduce(0) { $0 + ($1.audioDuration ?? 0.0) }
   }
 
+  /// A text resource can be split over several overlays, one per audio file, and a boundary cue
+  /// can use the preceding audio file. Returns the cue for the locator's text anchor only if every
+  /// matching cue uses one audio file; otherwise nil, so the normal lookup is used.
+  static func unambiguousItemFromTextId(in overlays: [FlutterMediaOverlay], for locator: Locator, baseURL: HTTPURL? = nil) -> FlutterMediaOverlayItem? {
+    guard [MediaType.html, MediaType.xhtml].contains(locator.mediaType),
+          let textId = locator.textId, !textId.isEmpty else { return nil }
+    func resourceHref(_ href: AnyURL) -> String {
+      let clean = href.removingFragment().removingQuery().normalized
+      let resolved = baseURL?.resolve(clean)?.anyURL ?? clean
+      let relative = baseURL?.relativize(resolved)?.anyURL ?? clean
+      return relative.relativeURL?.path.removingPrefix("/") ?? relative.string
+    }
+    let href = resourceHref(locator.href)
+    let candidates = overlays.flatMap(\.items).filter { item in
+      guard let url = AnyURL(string: item.textFile) ?? RelativeURL(epubHREF: item.textFile)?.anyURL else { return false }
+      return item.textId == textId && resourceHref(url) == href
+    }
+    return Set(candidates.map(\.audioFile)).count == 1 ? candidates.first : nil
+  }
+
   func itemInRangeOfTime(_ time: Double, inHref href: String) -> FlutterMediaOverlayItem? {
     if let current = items.first(where: {
       $0.isAudioInRangeOfTime(time, inHref: href)

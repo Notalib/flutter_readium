@@ -421,6 +421,81 @@ function Setup() {
 
     initResponsiveTables();
     startSpotlightObserver(document);
+    startTextInsetObserver(document);
+    relayoutDecorationsOnResize();
+    relayoutMisalignedDecorationsAfterScroll();
+  });
+}
+
+/**
+ * Publishes the distance from each page edge to the text column as `--flutter-readium-text-inset-start`
+ * and `--flutter-readium-text-inset-end` on the body, so text-anchored margin markers can sit next to the
+ * text. Measuring the used box follows Readium CSS, publisher CSS and injected padding alike.
+ */
+function startTextInsetObserver(doc: Document): void {
+  const update = () => {
+    const body = doc.body;
+    if (!body) return;
+    const cs = getComputedStyle(body);
+    const px = (v: string) => parseFloat(v) || 0;
+    const left = px(cs.marginLeft) + px(cs.borderLeftWidth) + px(cs.paddingLeft);
+    const right = px(cs.marginRight) + px(cs.borderRightWidth) + px(cs.paddingRight);
+    const rtl = cs.direction === 'rtl';
+    body.style.setProperty('--flutter-readium-text-inset-start', `${rtl ? right : left}px`);
+    body.style.setProperty('--flutter-readium-text-inset-end', `${rtl ? left : right}px`);
+  };
+  update();
+  // Readium writes user settings to <html style>. The variables go on the body, so writing them does
+  // not retrigger this observer. A wider viewport can move auto margins without resizing the body.
+  new ResizeObserver(update).observe(doc.body);
+  new MutationObserver(update).observe(doc.documentElement, { attributes: true, attributeFilter: ['style'] });
+  window.addEventListener('resize', update);
+}
+
+/**
+ * Lays out every decoration group again once the viewport has resized. The toolkit decorator only relays out
+ * on a body ResizeObserver, which WebKit can fire during rotation while `window.innerWidth` still reports the
+ * old viewport, so `width: page` decorations keep the old page width. `resize` fires with the new size.
+ */
+function relayoutDecorationsOnResize(): void {
+  window.addEventListener('resize', () => relayoutDecorationGroups(() => true));
+}
+
+/**
+ * Lays out again the decoration groups whose page-wide elements are off the page grid. The toolkit decorator
+ * snaps `width: page` decorations (margin markers) to a page start measured from the current scroll offset,
+ * so a layout during a page-turn swipe, such as a highlight made mid-swipe on iOS, shifts them by the partial
+ * swipe. They are checked once scrolling settles on a page boundary again.
+ */
+function relayoutMisalignedDecorationsAfterScroll(): void {
+  let timer: number | undefined;
+  const check = () => {
+    const columnCount = parseInt(getComputedStyle(document.documentElement).columnCount, 10) || 1;
+    const pageSize = window.innerWidth / columnCount;
+    relayoutDecorationGroups((container) =>
+      Array.from(container.querySelectorAll<HTMLElement>(':scope > div > *')).some((element) => {
+        if (Math.abs(parseFloat(element.style.width) - pageSize) > 1) return false;
+        const left = parseFloat(element.style.left);
+        return Math.abs(left - Math.round(left / pageSize) * pageSize) > 1;
+      }),
+    );
+  };
+  window.addEventListener(
+    'scroll',
+    () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(check, 150);
+    },
+    { passive: true },
+  );
+}
+
+/** Calls the toolkit decorator's `requestLayout` on every decoration group whose container matches. */
+function relayoutDecorationGroups(matches: (container: HTMLElement) => boolean): void {
+  const readium = window.readium;
+  if (typeof readium?.getDecorations !== 'function') return;
+  document.querySelectorAll<HTMLElement>('body > [id^="r2-decoration-"][data-group]').forEach((container) => {
+    if (matches(container)) readium.getDecorations(container.dataset.group!).requestLayout?.();
   });
 }
 
