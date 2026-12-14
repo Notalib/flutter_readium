@@ -1,4 +1,7 @@
 import { EpubNavigator, WebPubNavigator } from "@readium/navigator";
+import { createLogger } from "../utils/ReadiumPluginLogger";
+
+const log = createLogger("DecorationFrames");
 
 /**
  * Group-name suffix used to mark a decoration group as a "spotlight" group.
@@ -49,8 +52,8 @@ export function navIframeWindows(
     try {
       const wnd = frame?.window as Window | undefined;
       if (wnd) windows.push(wnd);
-    } catch {
-      // The frame's iframe no longer exists.
+    } catch (err) {
+      log.debug("Skipping detached frame:", err);
     }
   }
   return windows;
