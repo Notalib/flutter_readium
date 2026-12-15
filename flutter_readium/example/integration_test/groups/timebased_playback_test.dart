@@ -64,7 +64,7 @@ void main() {
               onTimeout: () => fail('audioEnable did not complete within 30 seconds'),
             );
 
-        Future<String?> pageAt(final String href, final String id) async {
+        Future<String?> pageAt(String href, String id) async {
           states.clear();
           final navigated = await harness.readium.goToLocator(
             Locator(
@@ -75,7 +75,7 @@ void main() {
           );
           expect(navigated, isTrue, reason: 'goToLocator should find the cue $href#$id');
           // goToLocator first publishes the requested locator; wait for the player's own, which has a time fragment.
-          bool atCue(final ReadiumTimebasedState state) =>
+          bool atCue(ReadiumTimebasedState state) =>
               state.currentLocator?.locations?.cssSelector == '#$id' &&
               state.currentLocator?.locations?.timeFragment != null;
           await waitWithPump(
