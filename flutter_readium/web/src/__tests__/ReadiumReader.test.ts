@@ -8,8 +8,9 @@
  * can leak stale locators into the next opened publication (observed via the
  * singleton reader's broadcast stream during web integration tests).
  */
-import { Link, Links, Locator, LocatorLocations } from "@readium/shared";
+import { Link, Links, Locator, LocatorLocations, Manifest } from "@readium/shared";
 import { FlutterAudioNavigator } from "../navigators/FlutterAudioNavigator";
+import { ReadiumPublication } from "../utils/ReadiumExtensions";
 import { ReadiumWebErrorCode } from "../errors/ReadiumWebError";
 import { __testing__ } from "../ReadiumReader";
 
@@ -403,6 +404,47 @@ describe("audio stop lifecycle", () => {
       expect((reader as any)._audioNav).toBeUndefined();
       expect((reader as any)._stoppedAudioLocator).toBe(locator);
     });
+  });
+
+  it("reports a complete locator for goTo on a stopped audiobook", async () => {
+    const savedWindow = (globalThis as any).window;
+    const states = jest.fn();
+    (globalThis as any).window = { updateReaderStatus: jest.fn(), updateTimebasedPlayerState: states };
+    try {
+      const reader = new ReadiumReader();
+      const manifest = Manifest.deserialize({
+        metadata: { title: "Audiobook", conformsTo: "https://readium.org/webpub-manifest/profiles/audiobook" },
+        links: [{ rel: "self", href: "https://example.test/pub/manifest.json" }],
+        readingOrder: [
+          { href: "track1.mp3", type: "audio/mpeg", duration: 600 },
+          { href: "track2.mp3", type: "audio/mpeg", duration: 600 },
+        ],
+        toc: [
+          { href: "track1.mp3", title: "Chapter 1" },
+          { href: "track2.mp3", title: "Chapter 2" },
+        ],
+      })!;
+      (reader as any)._publication = new ReadiumPublication({ manifest } as never);
+      const tocLocator = new Locator({
+        href: "track2.mp3",
+        type: "audio/mpeg",
+        locations: new LocatorLocations({ position: 2 }),
+      });
+
+      await reader.goTo(JSON.stringify(tocLocator.serialize()));
+
+      const reported = JSON.parse(states.mock.calls.at(-1)![0]).currentLocator;
+      expect(reported.title).toBe("Chapter 2");
+      expect(reported.locations).toMatchObject({
+        fragments: ["t=0"],
+        progression: 0,
+        totalProgression: 0.5,
+        tocHref: "track2.mp3",
+      });
+    } finally {
+      if (savedWindow === undefined) delete (globalThis as any).window;
+      else (globalThis as any).window = savedWindow;
+    }
   });
 });
 

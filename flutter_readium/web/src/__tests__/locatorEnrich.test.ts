@@ -8,7 +8,7 @@
  */
 
 import { Link, Locator, LocatorLocations } from "@readium/shared";
-import { enrichWithPosition, enrichWithToc, enrichWithTotalProgression } from "../navigators/locatorEnrich";
+import { enrichWithPosition, enrichWithToc, enrichWithTotalProgression, findAudioTocLink } from "../navigators/locatorEnrich";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -247,5 +247,21 @@ describe("enrichWithToc", () => {
   it("returns the locator unchanged for a resource outside the ToC", () => {
     const loc = makeLocator({ href: "notes.xhtml" });
     expect(enrichWithToc(loc, toc)).toBe(loc);
+  });
+});
+
+describe("findAudioTocLink — resource matching", () => {
+  const toc = (...hrefs: string[]) => hrefs.map((href) => new Link({ href, title: href }));
+
+  it("keeps resources apart that differ only by query", () => {
+    const items = toc("audio?track=1#t=0", "audio?track=2#t=0");
+    expect(findAudioTocLink("audio?track=1", 5, items)?.href).toBe("audio?track=1#t=0");
+  });
+
+  it("matches an absolute locator href to a relative ToC href via the publication base URL", () => {
+    const items = toc("track.mp3#t=0");
+    const base = "https://host/pub/manifest.json";
+    expect(findAudioTocLink("https://host/pub/track.mp3", 5, items, base)?.href).toBe("track.mp3#t=0");
+    expect(findAudioTocLink("https://other/pub/track.mp3", 5, items, base)).toBeUndefined();
   });
 });
