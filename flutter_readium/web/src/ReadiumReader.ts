@@ -37,7 +37,7 @@ import { initializeMediaOverlayNavigator, initializeGuidedNavigationNavigator } 
 // Preferences
 import { setEpubPreferencesFromString, pluginPrefsFromJson } from "./preferences/FlutterEpubPreferences";
 import { ttsPreferencesFromJson } from "./preferences/FlutterTTSPreferences";
-import { applyAudioPreferences, setOutputVolume } from "./preferences/FlutterAudioPreferences";
+import { applyAudioPreferences, applyOutputVolume, setOutputVolume } from "./preferences/FlutterAudioPreferences";
 // Sync narration
 import {
   ComicRegion,
@@ -975,6 +975,7 @@ class _ReadiumReader {
       return false;
     }
     this._audioNav = nav;
+    applyOutputVolume(nav);
     this._audioNavPublication = publication;
     if (syncItems !== undefined) {
       this._syncItems = syncItems;
@@ -1083,6 +1084,7 @@ class _ReadiumReader {
         this._activeAudioPreferencesJson,
         (nav) => {
           this._audioNav = nav;
+          applyOutputVolume(nav);
           this._audioNavPublication = retryPublication;
           FlutterAudioNavigator.setPlaybackIntent(true);
           nav.play();

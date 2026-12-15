@@ -44,6 +44,14 @@ export function setOutputVolume(volume: number, nav: AudioNavigator | undefined)
   (engine.setVolume as (v: number) => void).call(engine, volume);
 }
 
+/**
+ * Writes the current volume to a navigator that is about to be used. Creating one is async, so a
+ * volume set meanwhile reached neither the old navigator nor this one.
+ */
+export function applyOutputVolume(nav: AudioNavigator): void {
+  setOutputVolume(outputVolume, nav);
+}
+
 /** Convert Dart AudioPreferences JSON string to an `IAudioPreferences` object. */
 export function audioPreferencesFromJson(preferencesString: string): IAudioPreferences {
   const prefs = normalizeTypes(JSON.parse(preferencesString));
