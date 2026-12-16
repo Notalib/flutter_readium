@@ -304,7 +304,7 @@ class MethodChannelFlutterReadium extends FlutterReadiumPlatform {
     }
     final args = Map<String, dynamic>.from(call.arguments as Map);
     try {
-      return await synthesizer(args['text'] as String, args['language'] as String?);
+      return await synthesizer(ReaderTTSRequest(text: args['text'] as String, language: args['language'] as String?));
     } catch (e) {
       throw PlatformException(code: 'TTSSynthesisFailed', message: e.toString());
     }

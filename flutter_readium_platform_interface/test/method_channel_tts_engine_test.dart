@@ -41,7 +41,7 @@ void main() {
   }
 
   test('ttsSetExternalEngine enables the native external engine', () async {
-    await readium.ttsSetExternalEngine((text, language) async => '/tmp/audio.wav');
+    await readium.ttsSetExternalEngine((_) async => '/tmp/audio.wav');
 
     expect(mainCalls.single.method, 'ttsSetExternalEngine');
     expect(mainCalls.single.arguments, true);
@@ -56,8 +56,8 @@ void main() {
 
   test('native synthesize calls get the path returned by the synthesizer', () async {
     final received = <(String, String?)>[];
-    await readium.ttsSetExternalEngine((text, language) async {
-      received.add((text, language));
+    await readium.ttsSetExternalEngine((request) async {
+      received.add((request.text, request.language));
       return '/tmp/utterance.wav';
     });
 
@@ -69,8 +69,8 @@ void main() {
 
   test('a missing language reaches the synthesizer as null', () async {
     String? receivedLanguage = 'unset';
-    await readium.ttsSetExternalEngine((text, language) async {
-      receivedLanguage = language;
+    await readium.ttsSetExternalEngine((request) async {
+      receivedLanguage = request.language;
       return '/tmp/utterance.wav';
     });
 
@@ -80,7 +80,7 @@ void main() {
   });
 
   test('a synthesizer failure reaches native as TTSSynthesisFailed', () async {
-    await readium.ttsSetExternalEngine((text, language) async => throw StateError('no voice'));
+    await readium.ttsSetExternalEngine((_) async => throw StateError('no voice'));
 
     expect(
       nativeSynthesize('synthesize', {'text': 'Bonjour.', 'language': 'fr'}),
@@ -93,7 +93,7 @@ void main() {
   });
 
   test('synthesize is not handled once the external engine is removed', () async {
-    await readium.ttsSetExternalEngine((text, language) async => '/tmp/utterance.wav');
+    await readium.ttsSetExternalEngine((_) async => '/tmp/utterance.wav');
     await readium.ttsSetExternalEngine(null);
 
     expect(
@@ -103,7 +103,7 @@ void main() {
   });
 
   test('unknown methods on the tts-engine channel are rejected', () async {
-    await readium.ttsSetExternalEngine((text, language) async => '/tmp/utterance.wav');
+    await readium.ttsSetExternalEngine((_) async => '/tmp/utterance.wav');
 
     expect(nativeSynthesize('speak', {'text': 'Bonjour.'}), throwsA(isA<MissingPluginException>()));
   });

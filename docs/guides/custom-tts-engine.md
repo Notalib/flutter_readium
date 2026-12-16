@@ -9,8 +9,8 @@ iOS and Android only. On web, `ttsSetExternalEngine` throws `UnimplementedError`
 ## Setting an external engine
 
 ```dart
-await reader.ttsSetExternalEngine((text, language) async {
-  final file = await myVoice.synthesizeToFile(text, language: language);
+await reader.ttsSetExternalEngine((request) async {
+  final file = await myVoice.synthesizeToFile(request.text, language: request.language);
   return file.path;
 });
 
@@ -18,7 +18,7 @@ await reader.ttsEnable(TTSPreferences(speed: 1.0));
 await reader.play(null);
 ```
 
-The synthesizer receives the utterance text and its BCP 47 language (for example `fr-FR`), or `null` when unknown. It returns the absolute path of a local audio file in a format the platform player decodes: MP3, AAC (M4A) or WAV.
+The synthesizer receives a `ReaderTTSRequest` with the utterance `text` and its BCP 47 `language` (for example `fr-FR`), or `null` when unknown. It returns the absolute path of a local audio file in a format the platform player decodes: MP3, AAC (M4A) or WAV.
 
 The engine is picked when TTS starts. Call `ttsSetExternalEngine` before `ttsEnable`; changing it during a session takes effect at the next `ttsEnable`.
 
@@ -36,7 +36,7 @@ sequenceDiagram
     participant N as External engine (Swift / Kotlin)
     participant D as Dart synthesizer
     R->>N: speak(utterance)
-    N->>D: synthesize(text, language)
+    N->>D: synthesize(request)
     D-->>N: audio file path
     N->>N: play the file
     N-->>R: utterance done

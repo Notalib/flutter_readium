@@ -47,8 +47,8 @@ void main() {
         final tone = await _writeToneWav();
         final utterances = <String>[];
         final twoUtterances = Completer<void>();
-        await harness.readium.ttsSetExternalEngine((text, language) async {
-          utterances.add(text);
+        await harness.readium.ttsSetExternalEngine((request) async {
+          utterances.add(request.text);
           if (utterances.length >= 2 && !twoUtterances.isCompleted) twoUtterances.complete();
           return tone.path;
         });
