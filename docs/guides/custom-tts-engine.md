@@ -20,13 +20,16 @@ await reader.play(null);
 
 The synthesizer receives a `ReaderTTSRequest` with the utterance `text` and its BCP 47 `language` (for example `fr-FR`), or `null` when unknown. It returns the absolute path of a local audio file in a format the platform player decodes: MP3, AAC (M4A) or WAV.
 
-The engine is picked when TTS starts. Call `ttsSetExternalEngine` before `ttsEnable`; changing it during a session takes effect at the next `ttsEnable`.
+The engine is picked when TTS starts. Call `ttsSetExternalEngine` before `ttsEnable`; switching between the external and the platform engine takes effect at the next `ttsEnable`. Passing another synthesizer during a session applies from the next utterance.
 
 To go back to the platform engine:
 
 ```dart
 await reader.ttsSetExternalEngine(null);
+await reader.ttsEnable(TTSPreferences(speed: 1.0));
 ```
+
+A running session keeps calling the previous synthesizer until the next `ttsEnable`, so release its resources (a loaded model, for example) only after that call.
 
 ## How an utterance is played
 
@@ -43,7 +46,7 @@ sequenceDiagram
     R->>R: highlight and speak the next utterance
 ```
 
-The native side asks for an utterance only when Readium is about to speak it, so the time the synthesizer takes is heard as a pause between utterances. Keep it short, for example by caching or preparing audio ahead of time in the app.
+The native side asks for an utterance only when Readium is about to speak it, so the time the synthesizer takes is heard as a pause between utterances. Keep it short, for example by caching the audio of utterances already synthesized.
 
 When the user pauses, skips or stops, the native side stops the current file. A synthesizer call that is still running completes, but its result is discarded.
 
@@ -53,9 +56,10 @@ When the user pauses, skips or stops, the native side stops the current file. A 
 |------------------------|-------------------------|
 | `speed` | Applied by the native player (0.5× to 2× on iOS), without changing the pitch |
 | `pitch` | Ignored; the synthesizer owns the voice |
-| `voiceIdentifier`, `ttsSetVoice` | Ignored; the synthesizer owns the voice |
+| `voiceIdentifier`, `voices`, `ttsSetVoice` | Not supported; choose the voice in the synthesizer |
+| `languageOverride` | Not supported; leave it unset and choose the language in the synthesizer |
 
-`ttsGetAvailableVoices` keeps listing the platform voices. Voice selection for an external engine belongs to the app.
+`ttsGetAvailableVoices` returns an empty list while an external engine is active. To offer platform voices in the same picker, fetch them before starting the external session.
 
 ## Errors
 
