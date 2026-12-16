@@ -238,6 +238,9 @@ class EpubReaderFragment :
         }
     }
 
+    // Runs in the capture phase, before the toolkit's own click listener. The toolkit ignores clicks
+    // with a prevented default, so a handled image tap does not also turn the page. Linked images
+    // only follow their link, as on iOS.
     private suspend fun injectImageTapListeners() {
         evaluateJavascript(
             """
@@ -247,11 +250,11 @@ class EpubReaderFragment :
                 window.__flutterImageBridgeReady = true;
                 document.addEventListener('click', function(e) {
                     var img = e.target && e.target.closest ? e.target.closest('img') : null;
-                    if (!img) return;
+                    if (!img || img.closest('a[href]')) return;
                     var figure = img.closest ? img.closest('figure') : null;
                     var comicContainer = img.closest ? img.closest('.nota-comicbook-page-container') : null;
                     var r = img.getBoundingClientRect();
-                    FlutterImageBridge.onImageTapped(JSON.stringify({
+                    var handled = FlutterImageBridge.onImageTapped(JSON.stringify({
                         srcUrl: img.src || '',
                         alt: img.getAttribute('alt') || null,
                         notaComicPageImage: !!((img.classList && img.classList.contains('page') && figure && figure.querySelector('.area')) || comicContainer),
@@ -259,6 +262,7 @@ class EpubReaderFragment :
                         nw: img.naturalWidth || 0,
                         nh: img.naturalHeight || 0
                     }));
+                    if (handled) e.preventDefault();
                 }, true);
             })();
             """.trimIndent(),

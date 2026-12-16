@@ -69,12 +69,9 @@ class ReadiumReaderWidget extends StatefulWidget {
 
   /// Callback invoked when the user taps an image in the EPUB.
   ///
-  /// Fired on iOS and Android (when supported). On Android the kotlin-toolkit
-  /// does not yet expose a target-element API, so this callback never fires
-  /// there. On iOS it uses swift-toolkit's `ImageContentElement` SPI.
-  ///
-  /// On iOS, setting this makes image taps replace page turns and the
-  /// controls toggle. Read once when the reader view is created.
+  /// On iOS and Android, setting this makes image taps replace page turns and
+  /// the controls toggle. Images inside links follow the link instead. Whether
+  /// a callback is set is read once, when the reader view is created.
   final ValueChanged<ImageTapEvent>? onImageTapped;
 
   /// Called when the reader follows an internal link, with the position before
