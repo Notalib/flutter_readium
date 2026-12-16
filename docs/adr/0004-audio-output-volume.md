@@ -33,7 +33,8 @@ Separately, a pause could be undone by the plugin or the toolkit it wraps:
   - The player gets the app's volume times a fade gain. The gain is below 1 only while a fade runs, so a fade never overwrites the app's volume.
   - The fade always sets the gain back before it completes, also when it is cancelled or fails. It does so once the player reports that it stopped, so the end of the audio is not heard at full volume. If no stop is reported within 2 seconds, it sets the volume back anyway: hearing audio is better than playing on silently.
   - Calls that start playback (`play`, `resume`, `audioEnable`, `ttsEnable`) cancel the fade and set the volume back first. `pause` pauses at once.
-  - Seeking and navigation do not cancel the fade, because apps also navigate by themselves, for example to keep text and audio in step. Cancelling then would keep a sleeping user's book playing. Apps call `audioCancelFadeOut` when the user acts.
+  - Seeking and navigation from the app do not cancel the fade, because apps also navigate by themselves, for example to keep text and audio in step. Cancelling then would keep a sleeping user's book playing. Apps call `audioCancelFadeOut` when the user acts.
+  - A skip from the lock screen or a headset cancels the fade, because only a user can send it.
 - The plugin has no "pause at position" logic and no sleep timer. Apps decide when to fade and for how long.
 
 ## Consequences

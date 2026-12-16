@@ -54,6 +54,7 @@ class FlutterReadium {
     writeVolume: (volume) => _readiumCall(() => _platform.audioSetVolume(volume)),
     pausePlayer: () => _readiumCall(() => _platform.pause()),
     playerStates: () => _platform.onTimebasedPlayerStateChanged,
+    externalCommands: () => _platform.onExternalPlaybackCommand,
   );
 
   /// Sets custom HTTP headers to be used for all network requests made by the reader.
@@ -290,9 +291,10 @@ class FlutterReadium {
   ///
   /// Returns true once playback is paused, also when [pause] or the lock screen
   /// paused it early. Returns false if the fade was cancelled, by
-  /// [audioCancelFadeOut] or by [play], [resume], [audioEnable], [ttsEnable],
-  /// [stop] or [closePublication]. Seeking and navigation do not cancel it. A
-  /// call during a fade joins that fade.
+  /// [audioCancelFadeOut], by [play], [resume], [audioEnable], [ttsEnable],
+  /// [stop] or [closePublication], or by a skip from the lock screen or a
+  /// headset. Seeking and navigation from the app do not cancel it. A call
+  /// during a fade joins that fade.
   ///
   /// Call it while audio plays. TTS volume cannot change, so TTS keeps speaking
   /// for [duration] and is then paused; call [pause] for TTS instead.

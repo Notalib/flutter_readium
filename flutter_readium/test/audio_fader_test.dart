@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 class FakePlayer {
   final _states = StreamController<ReadiumTimebasedState>.broadcast();
   Stream<ReadiumTimebasedState> get states => _states.stream;
+  final commands = StreamController<ReadiumExternalPlaybackCommand>.broadcast();
 
   /// What each write set, and what playback did, in the order it took effect.
   final volumes = <double>[];
@@ -70,6 +71,8 @@ class FakePlayer {
     if (reportsStop) emit(state);
   }
 
+  void command(ExternalPlaybackCommandAction action) => commands.add(ReadiumExternalPlaybackCommand(action: action));
+
   void emit(TimebasedState state) => _states.add(ReadiumTimebasedState(state: state));
 }
 
@@ -83,6 +86,7 @@ void main() {
       writeVolume: player.writeVolume,
       pausePlayer: player.pause,
       playerStates: () => player.states,
+      externalCommands: () => player.commands.stream,
     );
   });
 
@@ -244,6 +248,7 @@ void main() {
         writeVolume: player.writeVolume,
         pausePlayer: player.pause,
         playerStates: () => throw UnimplementedError(),
+        externalCommands: () => player.commands.stream,
       );
       fakeAsync((async) {
         Object? error;
@@ -425,6 +430,40 @@ void main() {
     });
   });
 
+  group('a lock-screen or headset command', () {
+    for (final action in ExternalPlaybackCommandAction.values) {
+      final skips = const {
+        ExternalPlaybackCommandAction.seekForward,
+        ExternalPlaybackCommandAction.seekBackward,
+        ExternalPlaybackCommandAction.seekTo,
+        ExternalPlaybackCommandAction.next,
+        ExternalPlaybackCommandAction.previous,
+      }.contains(action);
+      test('${action.name} ${skips ? 'cancels the fade' : 'leaves the fade running'}', () {
+        midFade((async, result) {
+          player.command(action);
+          async.elapse(const Duration(seconds: 5));
+
+          expect(result, [!skips]);
+          expect(player.events, skips ? isEmpty : ['pause']);
+          expect(player.volume, 1);
+        });
+      });
+    }
+  });
+
+  test('a play right after a new fade is not overtaken by it', () {
+    midFade((async, result) {
+      unawaited(fader.cancel());
+      unawaited(fader.fadeOutAndPause(const Duration(seconds: 1)));
+      unawaited(fader.playWith(player.play));
+      async.elapse(const Duration(seconds: 5));
+
+      expect(player.events, ['play']);
+      expect(player.volume, 1);
+    });
+  });
+
   test('stop mid-fade is not heard at full volume', () {
     midFade((async, result) {
       double? volumeAtStop;
@@ -470,6 +509,7 @@ void main() {
           writeVolume: player.writeVolume,
           pausePlayer: player.pause,
           playerStates: () => player.states,
+          externalCommands: () => player.commands.stream,
         );
         var volume = 1.0;
         void ignore(Future<Object?> future) => unawaited(future.then((_) {}, onError: (Object _) {}));
@@ -484,6 +524,7 @@ void main() {
           'setVolume': () => ignore(fader.setVolume(volume = random.nextInt(11) / 10)),
           'external play': player.startPlaying,
           'external pause': player.stopPlaying,
+          'external skip': () => player.command(ExternalPlaybackCommandAction.next),
           'loading': () => player.emit(TimebasedState.loading),
           'ended': () => player.stopPlaying(TimebasedState.ended),
           'pause fails': () => player.failPause = !player.failPause,

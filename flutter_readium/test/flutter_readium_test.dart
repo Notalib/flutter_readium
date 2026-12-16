@@ -422,6 +422,11 @@ void main() {
       expect(during(() => reader.audioCancelFadeOut()), ['volume 1.0', false]);
     });
 
+    test('a skip from the lock screen cancels it and sets the volume back', () {
+      const skip = ReadiumExternalPlaybackCommand(action: ExternalPlaybackCommandAction.seekForward);
+      expect(during(() async => platform.emitExternalPlaybackCommand(skip)), ['volume 1.0', false]);
+    });
+
     test('seeking and navigation leave it running', () {
       final calls = during(() async {
         await reader.audioSeekBy(const Duration(seconds: 10));

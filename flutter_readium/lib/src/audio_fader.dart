@@ -14,9 +14,11 @@ class AudioFader {
     required Future<void> Function(double volume) writeVolume,
     required Future<void> Function() pausePlayer,
     required Stream<ReadiumTimebasedState> Function() playerStates,
+    required Stream<ReadiumExternalPlaybackCommand> Function() externalCommands,
   }) : _writeVolume = writeVolume,
        _pausePlayer = pausePlayer,
-       _playerStates = playerStates;
+       _playerStates = playerStates,
+       _externalCommands = externalCommands;
 
   static final _log = ReadiumLog.tag('AudioFader');
 
@@ -30,6 +32,7 @@ class AudioFader {
   final Future<void> Function(double volume) _writeVolume;
   final Future<void> Function() _pausePlayer;
   final Stream<ReadiumTimebasedState> Function() _playerStates;
+  final Stream<ReadiumExternalPlaybackCommand> Function() _externalCommands;
 
   var _volume = 1.0;
   var _gain = 1.0;
@@ -50,14 +53,10 @@ class AudioFader {
   }
 
   /// Fades to silence over [duration], pauses, and sets the volume back.
-  ///
-  /// Returns false if the fade was cancelled before it paused. Joins a fade that is
-  /// already running.
+  /// Returns false if the fade was cancelled before it paused. Joins a running fade.
   Future<bool> fadeOutAndPause(Duration duration) {
     final running = _fade;
-    if (running != null) {
-      return running.cancelled ? running.finished.then((_) => fadeOutAndPause(duration)) : running.result;
-    }
+    if (running != null) return running.result;
     final fade = _fade = _Fade();
     return fade.result = _run(fade, duration);
   }
@@ -70,13 +69,9 @@ class AudioFader {
     await fade.finished;
   }
 
-  /// Runs [play] with the volume set back, cancelling a running fade first.
-  ///
-  /// Always writes the volume, so every play repairs a player that missed it. The native
-  /// side also outlives a Dart restart and can still hold the volume of an interrupted fade.
-  ///
-  /// A volume that cannot be set never blocks playback. Without a running fade,
-  /// [play] is called synchronously, so the order of player calls is kept.
+  /// Cancels a running fade, then runs [play]. Without a fade, [play] is called synchronously.
+  /// Always writes the volume: the native side outlives a Dart restart and can still hold
+  /// the volume of an interrupted fade.
   Future<void> playWith(Future<void> Function() play) async {
     if (_fade != null) await cancel();
     _applied = null;
@@ -109,8 +104,10 @@ class AudioFader {
 
   Future<bool> _run(_Fade fade, Duration duration) async {
     StreamSubscription<ReadiumTimebasedState>? states;
+    StreamSubscription<ReadiumExternalPlaybackCommand>? commands;
     try {
       states = _playerStates().listen(fade.onPlayerState, onError: (Object _) {});
+      commands = _externalCommands().listen(fade.onExternalCommand, onError: (Object _) {});
       await _ramp(fade, duration);
       if (fade.cancelled) return false;
       // Also after the player reported a pause: Android reports one while it buffers.
@@ -120,6 +117,7 @@ class AudioFader {
       return true;
     } finally {
       unawaited(states?.cancel());
+      unawaited(commands?.cancel());
       _gain = 1;
       await _applyVolumeOrLog();
       _fade = null;
@@ -215,6 +213,23 @@ class _Fade {
       case TimebasedState.paused || TimebasedState.ended || TimebasedState.none || TimebasedState.failure:
         skipRamp();
         _complete(_stopped);
+    }
+  }
+
+  /// A skip from the lock screen or a headset means the user is still listening.
+  void onExternalCommand(ReadiumExternalPlaybackCommand command) {
+    switch (command.action) {
+      case ExternalPlaybackCommandAction.seekForward ||
+          ExternalPlaybackCommandAction.seekBackward ||
+          ExternalPlaybackCommandAction.seekTo ||
+          ExternalPlaybackCommandAction.next ||
+          ExternalPlaybackCommandAction.previous:
+        cancel();
+      case ExternalPlaybackCommandAction.play ||
+          ExternalPlaybackCommandAction.pause ||
+          ExternalPlaybackCommandAction.togglePlayPause ||
+          ExternalPlaybackCommandAction.unknown:
+        return;
     }
   }
 
