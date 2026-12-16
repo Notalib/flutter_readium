@@ -72,6 +72,9 @@ class ReadiumReaderWidget extends StatefulWidget {
   /// Fired on iOS and Android (when supported). On Android the kotlin-toolkit
   /// does not yet expose a target-element API, so this callback never fires
   /// there. On iOS it uses swift-toolkit's `ImageContentElement` SPI.
+  ///
+  /// On iOS, setting this makes image taps replace page turns and the
+  /// controls toggle. Read once when the reader view is created.
   final ValueChanged<ImageTapEvent>? onImageTapped;
 
   /// Called when the reader follows an internal link, with the position before
@@ -323,6 +326,7 @@ class _ReadiumReaderWidgetState extends State<ReadiumReaderWidget> implements Re
       'preloadNextPositionCount': widget.preloadNextPositionCount,
       'disablePageTurnsWhileScrolling': widget.disablePageTurnsWhileScrolling,
       'allowScreenReaderNavigation': widget.allowScreenReaderNavigation,
+      'handlesImageTaps': widget.onImageTapped != null,
       'fontFamilyDeclarations': widget.fontFamilyDeclarations.map((font) => font.toMap()).toList(),
       if (widget.selectionActions.isNotEmpty)
         'selectionActions': widget.selectionActions.map((a) => a.toJson()).toList(),
