@@ -92,14 +92,18 @@ void main() {
     );
   });
 
-  test('synthesize is not handled once the external engine is removed', () async {
+  test('a running session keeps its synthesizer after the external engine is removed', () async {
     await readium.ttsSetExternalEngine((_) async => '/tmp/utterance.wav');
     await readium.ttsSetExternalEngine(null);
 
-    expect(
-      nativeSynthesize('synthesize', {'text': 'Bonjour.', 'language': 'fr'}),
-      throwsA(isA<MissingPluginException>()),
-    );
+    expect(await nativeSynthesize('synthesize', {'text': 'Bonjour.', 'language': 'fr'}), '/tmp/utterance.wav');
+  });
+
+  test('a replaced synthesizer answers the next utterance', () async {
+    await readium.ttsSetExternalEngine((_) async => '/tmp/first.wav');
+    await readium.ttsSetExternalEngine((_) async => '/tmp/second.wav');
+
+    expect(await nativeSynthesize('synthesize', {'text': 'Bonjour.', 'language': 'fr'}), '/tmp/second.wav');
   });
 
   test('unknown methods on the tts-engine channel are rejected', () async {

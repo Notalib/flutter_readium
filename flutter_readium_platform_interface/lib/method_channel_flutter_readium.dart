@@ -294,7 +294,9 @@ class MethodChannelFlutterReadium extends FlutterReadiumPlatform {
 
   @override
   Future<void> ttsSetExternalEngine(ReaderTTSSynthesizer? synthesizer) async {
-    ttsEngineChannel.setMethodCallHandler(synthesizer == null ? null : (call) => _synthesize(call, synthesizer));
+    if (synthesizer != null) {
+      ttsEngineChannel.setMethodCallHandler((call) => _synthesize(call, synthesizer));
+    }
     await methodChannel.invokeMethod('ttsSetExternalEngine', synthesizer != null);
   }
 
