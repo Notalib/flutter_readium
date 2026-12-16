@@ -527,6 +527,8 @@ internal class PublicationMethodCallHandler : MethodChannel.MethodCallHandler {
      * Get the list of available TTS voices on the device.
      */
     suspend fun ttsGetAvailableVoices(): List<String> {
+        if (ReadiumReader.isExternalTtsActive) return emptyList()
+
         // If no voices are available, return an empty list.
         val androidVoices = ReadiumReader.ttsGetAvailableVoices()
 

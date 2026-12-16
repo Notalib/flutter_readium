@@ -1435,6 +1435,9 @@ object ReadiumReader :
         return availableTtsVoices ?: setOf()
     }
 
+    val isExternalTtsActive: Boolean
+        get() = ttsNavigator?.useExternalEngine == true
+
     fun ttsGetPreferences(): FlutterTtsPreferences? = ttsNavigator?.preferences
 
     suspend fun ttsSetPreferredVoice(

@@ -75,6 +75,8 @@ class TTSNavigator(
 ) : TimebasedNavigator<TtsNavigator.Playback>(publication, timebaseListener, initialLocator) {
     val decorationGroup = "tts"
 
+    val useExternalEngine = ExternalTtsBridge.enabled
+
     private var ttsNavigator: AndroidTtsNavigator? = null
 
     private var mediaServiceFacade: PluginMediaServiceFacade? = null
@@ -86,7 +88,7 @@ class TTSNavigator(
                 publication,
                 ttsEngineProvider =
                     AndroidTtsEngineProvider(ReadiumReader.application).let {
-                        if (ExternalTtsBridge.enabled) ExternalTtsEngineProvider(it) else it
+                        if (useExternalEngine) ExternalTtsEngineProvider(it) else it
                     },
                 tokenizerFactory = { language ->
                     DefaultTextContentTokenizer(unit = TextUnit.Sentence, language = language)
