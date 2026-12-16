@@ -51,7 +51,7 @@ When upgrading a toolkit, move all three platforms together where API surface ov
 ## Build / toolchain facts
 
 - Dart SDK: `>=3.8.0 <4.0.0`, Flutter version pinned in `.flutter-version`, synced to pubspecs via `bin/update_flutter_version`.
-- Android: `minSdkVersion 24`, `compileSdk 37`, Kotlin 2.3.21, AGP 8.13.2, Java 18 source/target.
+- Android: `minSdkVersion 25`, `compileSdk 37`, Kotlin 2.3.21, AGP 8.13.2, Java 18 source/target.
 - iOS: the example app builds with Swift Package Manager. Consumers still on CocoaPods need `use_frameworks!` and `use_modular_headers!` in their `Podfile` (see `docs/getting-started/installation.md`).
 - Web: webpack 5, TypeScript 5.7+.
 - **Flutter version updates**: always update `.flutter-version`, `.fvmrc`, and both pubspec.yaml files (`flutter_readium/pubspec.yaml`, `flutter_readium_platform_interface/pubspec.yaml`) together via `bin/update_flutter_version <version>`. Never change one without the others — divergence causes build failures.
