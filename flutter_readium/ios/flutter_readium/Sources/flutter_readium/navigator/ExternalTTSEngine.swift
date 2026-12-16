@@ -51,6 +51,17 @@ final class ExternalTTSEngine: NSObject, TTSEngine, AVAudioPlayerDelegate {
 
   init(speed: @escaping () -> Float) {
     self.speed = speed
+    super.init()
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(audioSessionInterrupted(_:)),
+      name: AVAudioSession.interruptionNotification,
+      object: nil
+    )
+  }
+
+  deinit {
+    NotificationCenter.default.removeObserver(self)
   }
 
   var availableVoices: [TTSVoice] { [] }
@@ -122,6 +133,19 @@ final class ExternalTTSEngine: NSObject, TTSEngine, AVAudioPlayerDelegate {
   private func stopPlayback() {
     player?.stop()
     finish(.success(()))
+  }
+
+  @objc private func audioSessionInterrupted(_ notification: Notification) {
+    guard
+      let info = notification.userInfo,
+      let rawType = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+      AVAudioSession.InterruptionType(rawValue: rawType) == .ended,
+      let rawOptions = info[AVAudioSessionInterruptionOptionKey] as? UInt,
+      AVAudioSession.InterruptionOptions(rawValue: rawOptions).contains(.shouldResume)
+    else { return }
+    DispatchQueue.main.async {
+      self.player?.play()
+    }
   }
 
   func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
