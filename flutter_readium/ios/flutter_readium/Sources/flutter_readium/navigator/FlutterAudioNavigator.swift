@@ -91,9 +91,10 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
       ),
       // Keeps the AVAudioSession active through automatic pauses in the background; see
       // the class doc.
-      audioSession: BackgroundPlaybackAudioSession(isPlaybackIntended: { [weak self] in
-        self?._playbackIntent ?? false
-      })
+      audioSession: BackgroundPlaybackAudioSession(
+        delegate: AudioSessionConfig.manager(for: _audioSessionConfig),
+        isPlaybackIntended: { [weak self] in self?._playbackIntent ?? false }
+      )
     )
     waitOnStall(in: navigator)
     navigator.delegate = self

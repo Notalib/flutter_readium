@@ -9,13 +9,14 @@ import 'package:meta/meta.dart';
 class AudioSessionConfig with Equatable {
   const AudioSessionConfig({this.keepMicrophoneAvailable = false});
 
-  /// Whether the app can capture the microphone while a book plays, e.g. for wake-word
-  /// detection or voice commands. Defaults to `false`.
+  /// Whether playback leaves the app's own recording alone while the app is in the foreground,
+  /// e.g. for wake-word detection or voice commands. Defaults to `false`.
   ///
-  /// This does not request microphone permission or start recording.
+  /// The plugin does not request microphone permission or record.
   ///
-  /// - iOS only: playback otherwise cuts off microphone input. Any other audio plugin in the
-  ///   app must use the same session settings, see `docs/guides/microphone-during-playback.md`.
+  /// - iOS only: playback otherwise blocks recording, and closing a book stops it. Any other
+  ///   audio plugin in the app must use the same session settings, see
+  ///   `docs/guides/microphone-during-playback.md`.
   /// - Ignored on Android and web, where playback does not cut off the microphone.
   final bool keepMicrophoneAvailable;
 

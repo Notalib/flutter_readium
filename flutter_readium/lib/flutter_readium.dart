@@ -63,8 +63,7 @@ class FlutterReadium {
 
   /// Configures how audiobook and TTS playback shares audio with the rest of the app, e.g.
   /// [AudioSessionConfig.keepMicrophoneAvailable] for an app that listens during playback.
-  /// Call it before opening a publication: navigators keep the configuration they were
-  /// created with.
+  /// Applies the next time [audioEnable] or [ttsEnable] is called.
   Future<void> setAudioSessionConfig(AudioSessionConfig config) =>
       _readiumCall(() => _platform.setAudioSessionConfig(config));
 

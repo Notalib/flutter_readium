@@ -24,4 +24,8 @@ enum AudioSessionConfig {
   static func fromMap(_ map: [String: Any]?) -> AudioSession.Configuration {
     map?["keepMicrophoneAvailable"] as? Bool == true ? microphoneAvailable : readiumDefault
   }
+
+  static func manager(for config: AudioSession.Configuration) -> AudioSessionManaging {
+    config == microphoneAvailable ? MicrophoneAudioSession.shared : AudioSession.shared
+  }
 }
