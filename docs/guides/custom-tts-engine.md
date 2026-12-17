@@ -68,5 +68,5 @@ If the synthesizer throws, or returns a file the player cannot decode, the utter
 ## Limitations
 
 - Highlighting is per utterance. Word-level ranges are not reported, so the range decoration of `setDecorationStyle` is not drawn.
-- On iOS, if the user leaves the app or locks the screen before the first utterance has started playing, iOS may suspend the app until it is opened again. Once playback has started, it continues in the background, as long as the app has the `audio` background mode.
+- On iOS, if the user leaves the app or locks the screen before the first utterance has started playing, iOS may suspend the app until it is opened again. Later pauses of a few seconds between utterances are fine, as long as the app has the `audio` background mode. Longer ones are untested.
 - Delete the audio files the synthesizer returns once they have been played; the plugin does not.

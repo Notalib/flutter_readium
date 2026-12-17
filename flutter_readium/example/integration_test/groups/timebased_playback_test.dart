@@ -88,15 +88,11 @@ void main() {
         final errorSub = harness.readium.onErrorEvent.listen(errors.add);
         addTearDown(errorSub.cancel);
 
-        Future<void> waitFor(bool Function() done, String what) async {
-          final deadline = DateTime.now().add(const Duration(seconds: 30));
-          while (!done()) {
-            if (DateTime.now().isAfter(deadline)) {
-              fail('$what: utterances=${utterances.length} errors=$errors last=${states.lastOrNull?.state}');
-            }
-            await Future<void>.delayed(const Duration(milliseconds: 50));
-          }
-        }
+        Future<void> waitForUtterances(int count, String what) => waitUntil(
+          () => utterances.length >= count,
+          timeout: const Duration(seconds: 30),
+          reason: 'No new utterances $what',
+        );
 
         final voicesBefore = await harness.readium.ttsGetAvailableVoices();
 
@@ -109,18 +105,18 @@ void main() {
         await harness.readium.openPublication(path);
         await harness.readium.ttsEnable(TTSPreferences(speed: 1.0));
         await harness.readium.play(null);
-        await waitFor(() => utterances.length >= 2 && states.any((s) => s.currentLocator != null), 'two utterances');
+        await waitForUtterances(2, 'after play');
         final locator = states.firstWhere((s) => s.currentLocator != null).currentLocator!;
 
         expect(await harness.readium.ttsGetAvailableVoices(), isEmpty, reason: 'voices during external session');
 
         await harness.readium.ttsSetExternalEngine(null);
         var count = utterances.length;
-        await waitFor(() => utterances.length >= count + 2, 'utterances after null');
+        await waitForUtterances(count + 2, 'after removing the engine');
 
         await harness.readium.play(locator);
         count = utterances.length;
-        await waitFor(() => utterances.length >= count + 2, 'utterances after seek');
+        await waitForUtterances(count + 2, 'after seeking');
         expect(errors, isEmpty);
 
         await harness.readium.ttsEnable(TTSPreferences(speed: 1.0));
