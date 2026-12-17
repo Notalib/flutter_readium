@@ -59,10 +59,8 @@ async function ensureServiceWorker(): Promise<void> {
         );
       }
       await navigator.serviceWorker.register(scriptUrl);
-      // Active is not enough: after clients.claim() the page becomes
-      // controlled asynchronously, and a fetch fired right after `ready`
-      // still goes to the network. Wait for the controller to appear.
-      await navigator.serviceWorker.ready;
+      // Registered is not enough: the page is only controlled once the worker has activated and
+      // claimed it. Not awaiting `ready`: it never settles for a worker that fails to install.
       if (!navigator.serviceWorker.controller) await waitForController();
     })().catch((err) => {
       _swReady = undefined;
@@ -118,7 +116,9 @@ export async function registerZip(bytes: Uint8Array, title?: string): Promise<st
 
 function requestUnpack(worker: ServiceWorker, request: UnpackZipRequest): Promise<UnpackZipReply> {
   return new Promise<UnpackZipReply>((resolve) => {
+    let failed = false;
     const fail = (message: string) => {
+      failed = true;
       void releaseZip(request.id);
       resolve({ ok: false, code: ReadiumWebErrorCode.unavailable, message });
     };
@@ -130,7 +130,9 @@ function requestUnpack(worker: ServiceWorker, request: UnpackZipRequest): Promis
     const channel = new MessageChannel();
     channel.port1.onmessage = (evt) => {
       clearTimeout(timer);
-      resolve(evt.data as UnpackZipReply);
+      // A reply after the timeout means the worker stored the archive for an open that already failed.
+      if (failed) void releaseZip(request.id);
+      else resolve(evt.data as UnpackZipReply);
     };
     try {
       // Only the port is transferred: transferring the buffer would detach the caller's bytes.

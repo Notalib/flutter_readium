@@ -46,7 +46,7 @@ function installBrowser(options: Options = {}): FakeEnv {
 
   class FakeMessageChannel {
     port1: { onmessage: ((evt: { data: unknown }) => void) | null } = { onmessage: null };
-    port2 = {};
+    port2 = { peer: this.port1 };
     constructor() {
       channels.push(this);
     }
@@ -224,6 +224,32 @@ describe("registerZip unpacking", () => {
     expect(err).toMatchObject({ code: "Unavailable" });
     expect(err.message).toContain("did not answer");
     expect(env.cacheNames.size).toBe(0);
+  });
+
+  it("deletes the archive again when the worker answers after the timeout", async () => {
+    jest.useFakeTimers();
+    const env = installBrowser();
+    let lateReply!: () => void;
+    env.serviceWorker.controller!.postMessage.mockImplementation((message: UnpackZipRequest, transfer: any[]) => {
+      lateReply = () => {
+        env.cacheNames.add(zipCacheName(message.id)); // The worker finished storing it after all.
+        transfer[0].peer.onmessage({ data: { ok: true } });
+      };
+    });
+    const pending = rejection(loadStore().registerZip(new Uint8Array(1)));
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(await pending).toMatchObject({ code: "Unavailable" });
+
+    lateReply();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(env.cacheNames.size).toBe(0);
+  });
+
+  it("does not wait on a worker that never becomes ready", async () => {
+    const env = installBrowser();
+    env.serviceWorker.ready = new Promise(() => {});
+    await expect(loadStore().registerZip(new Uint8Array(1))).resolves.toContain("/readium-zip/");
   });
 
   it("fails with Unavailable when the archive cannot be sent to the worker", async () => {
