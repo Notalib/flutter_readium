@@ -138,7 +138,7 @@ describe("service worker fetch handling", () => {
     cacheFaults.failPuts = true;
     const reply = await unpackZip("full", zipBytes);
     expect(reply).toMatchObject({ ok: false, code: "Unavailable" });
-    expect((reply as { message: string }).message).toContain("Not enough browser storage");
+    expect((reply as { message: string }).message).toContain("Could not store the unpacked publication");
     expect(cachesStore.has(zipCacheName("full"))).toBe(false);
   });
 

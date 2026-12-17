@@ -58,6 +58,10 @@ class FakeCache {
   async open(name: string): Promise<FakeCache> {
     return new FakeCache(cachesStore.get(name) ?? cachesStore.set(name, new Map()).get(name)!);
   },
+  async match(request: Request, options: { cacheName: string; ignoreSearch?: boolean; ignoreMethod?: boolean }) {
+    const entries = cachesStore.get(options.cacheName);
+    return entries ? new FakeCache(entries).match(request, options) : undefined;
+  },
   async has(name: string): Promise<boolean> {
     return cachesStore.has(name);
   },

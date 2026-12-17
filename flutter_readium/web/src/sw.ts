@@ -1,14 +1,7 @@
 /**
- * Service worker entry, built separately to lib/helpers/readiumZipServiceWorker.js.
- *
- * Serves `<base>/readium-zip/<id>/<href>` for picked .webpub/.audiobook/.divina/.cbz
- * archives. The page sends the zip bytes in an `unpack-zip` message (`zipStore.ts`);
- * the worker unpacks them into Cache Storage and replies before the open resolves.
- * The page deletes the cache again when the publication closes.
- *
- * The Cache API hands back the stored 200 unchanged for a Range request (checked in
- * Chrome: answering a range request with 200 is a network error), so range slicing
- * stays ours to do.
+ * Service worker serving picked zip publications at `<base>/readium-zip/<id>/<href>`.
+ * The page sends the bytes in an `unpack-zip` message (`zipStore.ts`); the entries live in
+ * Cache Storage until the page deletes them when the publication closes.
  */
 
 import {
@@ -70,19 +63,19 @@ async function unpack({ id, base, bytes, title }: UnpackZipRequest): Promise<Unp
   }
   try {
     const cache = await caches.open(zipCacheName(id));
-    await Promise.all(
-      [...entries].map(([entryName, data]) =>
-        cache.put(
-          new URL(encodeEntryName(entryName), base),
-          new Response(data as BlobPart, {
-            headers: { "Content-Type": contentTypeFor(entryName), "Accept-Ranges": "bytes" },
-          })
-        )
-      )
-    );
+    // One at a time, dropping each entry once stored, to keep the memory peak down.
+    for (const [entryName, data] of entries) {
+      await cache.put(
+        new URL(encodeEntryName(entryName), base),
+        new Response(data as BlobPart, {
+          headers: { "Content-Type": contentTypeFor(entryName), "Accept-Ranges": "bytes" },
+        })
+      );
+      entries.delete(entryName);
+    }
   } catch (err) {
     await caches.delete(zipCacheName(id)).catch(() => false); // Never leave a half-filled archive behind.
-    return { ok: false, code: "Unavailable", message: `Not enough browser storage to unpack this publication: ${err}` };
+    return { ok: false, code: "Unavailable", message: `Could not store the unpacked publication: ${err}` };
   }
   return { ok: true };
 }
@@ -99,11 +92,8 @@ scope.addEventListener("fetch", (evt) => {
   if (url.origin !== location.origin) return;
   const match = url.pathname.match(PATH_RE);
   if (!match) return;
-  // NOTE: archive content is served on the app's origin, so HTML/SVG entries
-  // can run scripts there like any served web publication. Only open archives
-  // from sources the user trusts. The navigator loads documents in iframes
-  // (sec-fetch-dest iframe/frame), so refusing top-level navigations keeps
-  // the reader working while blocking "open this entry as a page" escalation.
+  // Archive HTML runs on the app's origin, so an entry must not replace the app page.
+  // The navigator loads entries in iframes, which stay allowed.
   if (request.headers.get("sec-fetch-dest") === "document") {
     evt.respondWith(Promise.resolve(forbiddenNavigation()));
     return;
@@ -112,17 +102,17 @@ scope.addEventListener("fetch", (evt) => {
 });
 
 async function serve(id: string, request: Request): Promise<Response> {
-  // has() first: open() would create an empty cache for an unknown id.
-  if (!(await caches.has(zipCacheName(id)))) return notFound(`unknown publication id: ${id}`);
-  const cache = await caches.open(zipCacheName(id));
-  const hit = await cache.match(request, CACHE_MATCH);
+  const cacheName = zipCacheName(id);
+  // Matching by name never creates the cache, unlike open().
+  const hit = await caches.match(request, { ...CACHE_MATCH, cacheName });
   if (hit) return respond(request, hit);
+  if (!(await caches.has(cacheName))) return notFound(`unknown publication id: ${id}`);
 
   // Hrefs that don't match their entry byte-for-byte (case, %2E, a stray %):
   // resolve like a direct lookup and bounce the browser to the canonical URL.
   const base = virtualBase(id, request.url);
   const hrefBelowBase = (url: string) => decodeHref(new URL(url).pathname.slice(base.pathname.length));
-  const names = (await cache.keys()).map((key) => hrefBelowBase(key.url));
+  const names = (await (await caches.open(cacheName)).keys()).map((key) => hrefBelowBase(key.url));
   const href = hrefBelowBase(request.url);
   const entryName = findEntryName(names, href);
   if (entryName) return Response.redirect(new URL(encodeEntryName(entryName), base).href, 302);
@@ -137,7 +127,8 @@ function virtualBase(id: string, requestUrl: string): URL {
   return new URL(url.origin + url.pathname.slice(0, url.pathname.indexOf(marker) + marker.length));
 }
 
-/** HEAD gets headers without a body; Range gets a slice of the cached entry. */
+/** HEAD gets headers without a body; Range gets a slice. The Cache API returns the stored 200
+ * unchanged for a Range request, which Chrome treats as a network error. */
 async function respond(request: Request, cached: Response): Promise<Response> {
   if (request.method === "HEAD") return new Response(null, { status: cached.status, headers: cached.headers });
   const range = request.headers.get("Range");

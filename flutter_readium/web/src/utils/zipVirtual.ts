@@ -1,11 +1,6 @@
 /**
- * Virtual-origin plumbing for zipped publications, shared by the page bundle
- * (`zipStore.ts`) and the service worker (`sw.ts`).
- *
- * A picked zip is unpacked by the service worker into Cache Storage under an
- * opaque id and served as `<base>/readium-zip/<id>/…`, so the unmodified Readium
- * HttpFetcher, blob-frame `<base href>` and CSP all work as for a served
- * directory.
+ * Shared by the page bundle (`zipStore.ts`) and the service worker (`sw.ts`): unpacking,
+ * naming and range parsing for zipped publications served at `<base>/readium-zip/<id>/…`.
  */
 
 import { unzipSync, strToU8 } from "fflate";

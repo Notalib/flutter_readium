@@ -139,15 +139,6 @@ describe("registerZip service worker policy", () => {
     const err = await rejection(loadStore().registerZip(new Uint8Array(1)));
     expect(err).toMatchObject({ code: "Unavailable" });
     expect(err.message).toContain("app_sw.js");
-    expect(err.message).not.toContain("flutter_bootstrap.js");
-    expect(env.serviceWorker.register).not.toHaveBeenCalled();
-  });
-
-  it("explains how to load Flutter without its own service worker", async () => {
-    const env = installBrowser({ registrationScript: "https://app.example/base/flutter_service_worker.js?v=3" });
-    const err = await rejection(loadStore().registerZip(new Uint8Array(1)));
-    expect(err).toMatchObject({ code: "Unavailable" });
-    expect(err.message).toContain("flutter_bootstrap.js");
     expect(env.serviceWorker.register).not.toHaveBeenCalled();
   });
 
@@ -218,6 +209,45 @@ describe("registerZip unpacking", () => {
     expect(env.posted[0].transfer).toHaveLength(1);
     expect(env.posted[0].transfer[0]).not.toBe(bytes.buffer);
     expect(bytes.byteLength).toBe(3);
+  });
+
+  it("fails with Unavailable and deletes the cache when the worker never answers", async () => {
+    jest.useFakeTimers();
+    const env = installBrowser();
+    env.serviceWorker.controller!.postMessage.mockImplementation((message: UnpackZipRequest) => {
+      env.cacheNames.add(zipCacheName(message.id)); // The worker got as far as creating the cache.
+    });
+    const pending = rejection(loadStore().registerZip(new Uint8Array(1)));
+    for (let i = 0; i < 20; i++) await Promise.resolve(); // Let the open reach the unpack wait.
+    await jest.advanceTimersByTimeAsync(60_000);
+    const err = await pending;
+    expect(err).toMatchObject({ code: "Unavailable" });
+    expect(err.message).toContain("did not answer");
+    expect(env.cacheNames.size).toBe(0);
+  });
+
+  it("fails with Unavailable when the archive cannot be sent to the worker", async () => {
+    const env = installBrowser();
+    env.serviceWorker.controller!.postMessage.mockImplementation(() => {
+      throw new Error("DataCloneError");
+    });
+    const err = await rejection(loadStore().registerZip(new Uint8Array(1)));
+    expect(err).toMatchObject({ code: "Unavailable" });
+    expect(err.message).toContain("DataCloneError");
+  });
+
+  it("registers again after the worker stopped controlling the page", async () => {
+    const env = installBrowser();
+    const store = loadStore();
+    await store.registerZip(new Uint8Array(1));
+    const controller = env.serviceWorker.controller;
+    env.serviceWorker.controller = null;
+    env.serviceWorker.addEventListener.mockImplementation((_type: string, listener: () => void) => listener());
+    expect(await rejection(store.registerZip(new Uint8Array(1)))).toMatchObject({ code: "Unavailable" });
+
+    env.serviceWorker.controller = controller;
+    await expect(store.registerZip(new Uint8Array(1))).resolves.toContain("/readium-zip/");
+    expect(env.serviceWorker.register).toHaveBeenCalledTimes(2);
   });
 
   it("still opens when the orphan sweep fails", async () => {
