@@ -77,3 +77,5 @@ _sub = reader.onTimebasedPlayerStateChanged.listen((state) {
 | iOS | AVSpeechSynthesizer; voices depend on downloaded system languages |
 | Android | Android TTS engine; additional language packs via system settings |
 | Web | Active browser tab required; word-level highlighting is Chrome-only |
+
+To speak with your own voices (on-device neural model, cloud TTS API), see [Custom TTS Engine](custom-tts-engine.md).
