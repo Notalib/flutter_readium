@@ -26,8 +26,8 @@ Separately, a pause could be undone by the plugin or the toolkit it wraps:
   - It takes effect at once with no other side effects, and has no effect on TTS.
 - Each platform writes the player directly: iOS `AVPlayer.volume`, Android Media3 `Player.volume`, web the toolkit's `WebAudioEngine.setVolume`. On iOS and web every preference conversion also carries the volume, so `submitPreferences` never resets it. If the player can't be reached, the call logs once and only new navigators get the value.
 - A pause holds:
-  - **iOS:** the plugin advances to the next resource itself and plays only if playback is still intended.
-  - **Android:** recovery rebuilds the player but leaves it paused if the app paused. A pause while it checks the rebuilt player ends the recovery instead of failing it.
+  - **iOS, track change:** the plugin advances to the next resource itself and plays only if playback is still intended.
+  - **iOS and Android:** stream recovery rebuilds the player but leaves it paused if the app paused. A pause while it checks the rebuilt player ends the recovery instead of failing it.
   - **Web:** fixed in the toolkit ([readium/ts-toolkit#310](https://github.com/readium/ts-toolkit/pull/310), `@readium/navigator` 2.19.0), which the plugin now requires. The plugin has no workaround of its own.
 - The plugin owns the fade. `audioFadeOutAndPause(duration)` fades to silence, pauses, and sets the volume back. It is written once, in shared Dart (`AudioFader`), on top of `audioSetVolume` and `pause`, and has no native code.
   - The player gets the app's volume times a fade gain. The gain is below 1 only while a fade runs, so a fade never overwrites the app's volume.

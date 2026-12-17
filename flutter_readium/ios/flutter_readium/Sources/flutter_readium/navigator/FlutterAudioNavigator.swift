@@ -712,15 +712,25 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
 
         try? await Task.sleep(nanoseconds: UInt64(self._recoveryPolicy.delay(forAttempt: attempt) * 1_000_000_000))
         if Task.isCancelled { return }
+        guard self._playbackIntent else {
+          await self.endRecoveryPaused(at: resumeLocator)
+          return
+        }
 
         guard await self.rebuildNavigator(at: resumeLocator) else {
           continue
         }
+        self._audioNavigator?.play()
 
         // connectionTimeoutSeconds is the policy knob for how long each attempt
         // gets to prove playback advanced (Android/web share this meaning).
         if await self.playbackAdvanced(withinSeconds: self._recoveryPolicy.connectionTimeoutSeconds) {
           return  // recovered — regular state emissions resume via delegate
+        }
+        if Task.isCancelled { return }
+        guard self._playbackIntent else {
+          await self.endRecoveryPaused(at: resumeLocator)
+          return
         }
       }
 
@@ -835,7 +845,15 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
     }
   }
 
-  /// Tears down and rebuilds the upstream navigator. Required for recovery:
+  /// Ends a recovery because the app or the user paused. Leaves a fresh player paused at
+  /// `locator`: a player that is still loading would start once it has loaded.
+  @MainActor
+  private func endRecoveryPaused(at locator: Locator?) async {
+    guard await rebuildNavigator(at: locator) else { return }
+    submitRecoveryState(.paused, locator: locator)
+  }
+
+  /// Tears down and rebuilds the upstream navigator, without playing it. Required for recovery:
   /// upstream never replaces a failed AVPlayerItem for the same resource index.
   @MainActor
   private func rebuildNavigator(at locator: Locator?) async -> Bool {
@@ -850,18 +868,17 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
       return false
     }
     _audioNavigator = navigator
-    navigator.play()
     return true
   }
 
   /// True once [offsetAdvanced] within `timeout`. Called from `startRecovery` with
   /// `connectionTimeoutSeconds` — the window each recovery attempt gets to prove
-  /// playback advanced after rebuilding the navigator.
+  /// playback advanced after rebuilding the navigator. Returns false early on a pause.
   @MainActor
   private func playbackAdvanced(withinSeconds timeout: TimeInterval) async -> Bool {
     let startTime = playback.time
     let deadline = Date().addingTimeInterval(timeout)
-    while Date() < deadline, !Task.isCancelled {
+    while Date() < deadline, !Task.isCancelled, _playbackIntent {
       if offsetAdvanced(sinceTime: startTime) {
         return true
       }
