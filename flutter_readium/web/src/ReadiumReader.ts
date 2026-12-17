@@ -1226,8 +1226,8 @@ class _ReadiumReader {
   /**
    * Navigate to a progression (0.0–1.0) within the current resource, as on iOS and Android.
    * - AudioNavigator (audiobook / Media Overlay): seeks to progression × duration.
-   * - EPUB / WebPub: goes to the progression in the resource the reader shows.
-   * - Comic: a resource is a single image, so the progression spans the publication's pages.
+   * - Reflowable EPUB / WebPub: goes to the progression in the resource the reader shows.
+   * - Fixed-layout EPUB / comic: a resource is a single page, so the progression spans the publication's pages.
    */
   public goToProgression(progression: number): boolean {
     log.debug("goToProgression", progression);
@@ -1246,9 +1246,10 @@ class _ReadiumReader {
       return true;
     }
 
+    const isFixedLayout = this._nav && "layout" in this._nav && this._nav.layout === Layout.fixed;
     // Undefined until the navigator has loaded its first resource.
     const current: Locator | undefined = this._nav?.currentLocator;
-    if (this._nav && current) {
+    if (this._nav && current && !isFixedLayout) {
       // A fresh locator: upstream go() follows a fragment or cssSelector before the progression.
       // In the resource already shown it also scrolls only for a progression above 0.
       const locator = new Locator({
@@ -1264,13 +1265,14 @@ class _ReadiumReader {
       return true;
     }
 
-    if (this._comicNav && this._positions.length > 0) {
+    const pageNav = isFixedLayout ? this._nav : this._comicNav;
+    if (pageNav && this._positions.length > 0) {
       const index = Math.min(
         Math.floor(progression * this._positions.length),
         this._positions.length - 1
       );
       const locator = this._positions[index];
-      this._comicNav.go(locator, true, (ok) => {
+      pageNav.go(locator, true, (ok) => {
         if (!ok) {
           log.warn("goToProgression: navigation failed for position", index);
         }

@@ -8,7 +8,7 @@
  * can leak stale locators into the next opened publication (observed via the
  * singleton reader's broadcast stream during web integration tests).
  */
-import { Link, Links, Locator, LocatorLocations, Manifest } from "@readium/shared";
+import { Layout, Link, Links, Locator, LocatorLocations, Manifest } from "@readium/shared";
 import { FlutterAudioNavigator } from "../navigators/FlutterAudioNavigator";
 import { ReadiumPublication } from "../utils/ReadiumExtensions";
 import { ReadiumWebErrorCode } from "../errors/ReadiumWebError";
@@ -744,9 +744,10 @@ describe("visual-only goTo keeps the in-chapter position", () => {
 });
 
 describe("EPUB goToProgression stays in the current resource", () => {
-  function session() {
+  function session(layout = Layout.reflowable) {
     const reader = new ReadiumReader();
     const nav = {
+      layout,
       currentLocator: new Locator({
         href: "part3.xhtml",
         type: "application/xhtml+xml",
@@ -789,6 +790,14 @@ describe("EPUB goToProgression stays in the current resource", () => {
     const sent: Locator = nav.go.mock.calls[0][0];
     expect(sent.locations.progression).toBeGreaterThan(0);
     expect(sent.locations.progression).toBeLessThan(1e-9);
+  });
+
+  it("spans the pages of a fixed-layout EPUB, where upstream cannot move within a page", () => {
+    const { reader, nav } = session(Layout.fixed);
+
+    expect(reader.goToProgression(0.4)).toBe(true);
+
+    expect(nav.go.mock.calls[0][0].href).toBe("part2.xhtml");
   });
 });
 
