@@ -8,7 +8,13 @@
  */
 
 import { Link, Locator, LocatorLocations } from "@readium/shared";
-import { enrichWithPosition, enrichWithToc, enrichWithTotalProgression } from "../navigators/locatorEnrich";
+import {
+  enrichWithPosition,
+  enrichWithProgressionEnd,
+  enrichWithToc,
+  enrichWithTotalProgression,
+  findAudioTocLink,
+} from "../navigators/locatorEnrich";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -148,6 +154,36 @@ describe("enrichWithTotalProgression — normal computation", () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// enrichWithProgressionEnd
+// ---------------------------------------------------------------------------
+
+describe("enrichWithProgressionEnd", () => {
+  const viewportFor = (href: string, start: number, end: number) => ({
+    readingOrder: [href],
+    progressions: new Map([[href, { start, end }]]),
+    positions: null,
+  });
+
+  it("adds the viewport end of the locator's resource to otherLocations", () => {
+    const loc = makeLocator({ href: "chap1.xhtml", position: 1, progression: 0 });
+    const result = enrichWithProgressionEnd(loc, viewportFor("chap1.xhtml", 0, 1));
+    expect(result.locations.otherLocations?.get("progressionEnd")).toBe(1);
+    expect(result.locations.progression).toBe(0);
+  });
+
+  it("serializes progressionEnd as a top-level locations key", () => {
+    const loc = makeLocator({ href: "chap1.xhtml", position: 1, progression: 0.2 });
+    const json = enrichWithProgressionEnd(loc, viewportFor("chap1.xhtml", 0.2, 0.45)).serialize();
+    expect((json.locations as Record<string, unknown>).progressionEnd).toBe(0.45);
+  });
+
+  it("returns the locator unchanged when the viewport has no range for its href", () => {
+    const loc = makeLocator({ href: "chap2.xhtml", position: 2 });
+    expect(enrichWithProgressionEnd(loc, viewportFor("chap1.xhtml", 0, 1))).toBe(loc);
+  });
+});
+
 describe("enrichWithTotalProgression — resources spanning several positions", () => {
   // chap2.xhtml spans positions 2–5 of 10.
   const positions = [
@@ -247,5 +283,21 @@ describe("enrichWithToc", () => {
   it("returns the locator unchanged for a resource outside the ToC", () => {
     const loc = makeLocator({ href: "notes.xhtml" });
     expect(enrichWithToc(loc, toc)).toBe(loc);
+  });
+});
+
+describe("findAudioTocLink — resource matching", () => {
+  const toc = (...hrefs: string[]) => hrefs.map((href) => new Link({ href, title: href }));
+
+  it("keeps resources apart that differ only by query", () => {
+    const items = toc("audio?track=1#t=0", "audio?track=2#t=0");
+    expect(findAudioTocLink("audio?track=1", 5, items)?.href).toBe("audio?track=1#t=0");
+  });
+
+  it("matches an absolute locator href to a relative ToC href via the publication base URL", () => {
+    const items = toc("track.mp3#t=0");
+    const base = "https://host/pub/manifest.json";
+    expect(findAudioTocLink("https://host/pub/track.mp3", 5, items, base)?.href).toBe("track.mp3#t=0");
+    expect(findAudioTocLink("https://other/pub/track.mp3", 5, items, base)).toBeUndefined();
   });
 });

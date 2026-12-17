@@ -1,4 +1,5 @@
-import { Locator, LocatorLocations, Link } from "@readium/shared";
+import { getTime, Locator, LocatorLocations, Link } from "@readium/shared";
+import { VisualNavigatorViewport } from "@readium/navigator";
 
 /**
  * Adds `totalProgression`, which upstream's navigators leave unset. A resource spanning several
@@ -60,6 +61,21 @@ export function readingOrderPositions(readingOrder: Link[], defaultType: string)
 }
 
 /**
+ * Adds `progressionEnd` to `locator.locations.otherLocations`: the progression
+ * within the resource at the viewport's trailing edge (bottom in scroll mode).
+ */
+export function enrichWithProgressionEnd(
+  locator: Locator,
+  navViewport: VisualNavigatorViewport
+): Locator {
+  const end = navViewport.progressions.get(locator.href)?.end;
+  if (end === undefined) return locator;
+  const merged = new Map(locator.locations?.otherLocations ?? []);
+  merged.set("progressionEnd", end);
+  return locator.copyWithLocations({ otherLocations: merged });
+}
+
+/**
  * Walks the `toc` link tree and returns a flat list of every entry.
  */
 export function flattenToc(items: Link[]): Link[] {
@@ -96,6 +112,46 @@ export function withTocLink(locator: Locator, link: Link | undefined): Locator {
     title: link.title ?? locator.title,
     locations: new LocatorLocations({ ...locator.locations, otherLocations }),
   });
+}
+
+/**
+ * Returns the ToC entry playing at `time` in the audio resource `href`: the last entry
+ * for that resource whose `t=` start is at or before `time`, like iOS. ToC order is taken
+ * as time order. When no timed entry matches (for example one ToC entry per file, without
+ * `t=`), the first entry for the resource is used.
+ */
+export function findAudioTocLink(
+  href: string,
+  time: number | undefined,
+  flatTocItems: Link[],
+  baseURL?: string
+): Link | undefined {
+  const target = resourceUrl(href, baseURL);
+  const sameResource = flatTocItems.filter((link) => resourceUrl(link.href, baseURL) === target);
+  let match: Link | undefined;
+  for (const link of time === undefined ? [] : sameResource) {
+    const i = link.href.indexOf("#");
+    if (i === -1) continue;
+    const tocTime = getTime(new LocatorLocations({ fragments: [link.href.substring(i + 1)] }));
+    if (tocTime === undefined) continue;
+    if (tocTime > time!) break;
+    match = link;
+  }
+  return match ?? sameResource[0];
+}
+
+/**
+ * `href` resolved against the publication base URL, without its fragment, so `./a.mp3`,
+ * `a.mp3#t=5` and an absolute URL to the same file compare equal, while different queries don't.
+ */
+function resourceUrl(href: string, baseURL: string | undefined): string {
+  try {
+    const url = new URL(href, new URL(baseURL ?? "", "http://localhost/"));
+    url.hash = "";
+    return url.href;
+  } catch {
+    return stripFragment(href);
+  }
 }
 
 function stripFragment(href: string): string {

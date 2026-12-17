@@ -19,7 +19,7 @@ import { ReadiumPublication } from "../utils/ReadiumExtensions";
 import { injectDecorationOverrides, navIframeWindows } from "../decorations/decorationFrameUtils";
 import { createLogger } from "../utils/ReadiumPluginLogger";
 import { FontFamilyDeclaration, injectFontFacesIntoWindow } from "../fonts/FontFamilyDeclarations";
-import { enrichWithTotalProgression, readingOrderPositions } from "./locatorEnrich";
+import { enrichWithTotalProgression, enrichWithProgressionEnd, readingOrderPositions } from "./locatorEnrich";
 import {
   scrollVisibleIframes,
   handleExternalLocator,
@@ -98,7 +98,9 @@ export class FlutterWebPubNavigator {
       },
       positionChanged: (_locator: Locator): void => {
         selectionHooks?.onViewChanged();
-        emitTextLocatorDebounced(enrichWithTotalProgression(_locator, positions));
+        emitTextLocatorDebounced(
+          enrichWithProgressionEnd(enrichWithTotalProgression(_locator, positions), nav.viewport)
+        );
       },
       tap: function (_e: FrameClickEvent): boolean {
         log.debug("tap event");

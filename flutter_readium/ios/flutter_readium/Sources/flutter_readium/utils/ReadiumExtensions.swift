@@ -148,13 +148,47 @@ extension Publication {
   }
 
   func getSyncNarrationMediaOverlays() async -> [FlutterMediaOverlay]? {
+    let overlays: [FlutterMediaOverlay]?
     if (containsGuidedNavigationMediaOverlays) {
-      return await getGuidedNavigationMediaOverlays()
+      overlays = await getGuidedNavigationMediaOverlays()
     }
     else if (containsSyncNarration) {
-      return await getMediaOverlays()
+      overlays = await getMediaOverlays()
     }
-    return nil
+    else {
+      return nil
+    }
+    guard let overlays else { return nil }
+    let documentIds = await pageBreakDocumentIds(overlays)
+    return overlays.withPhysicalPages(pageList, documentIds: documentIds)
+  }
+
+  /// Element ids in document order for every narrated text file that holds a page break without a
+  /// narration cue, keyed by `FlutterMediaOverlayItem.textFile`. Other files are not read, since
+  /// the cued page breaks already give the page.
+  private func pageBreakDocumentIds(_ overlays: [FlutterMediaOverlay]) async -> [String: [String]] {
+    var pending = overlays.textFilesWithUncuedPageBreaks(pageList).makeIterator()
+    return await withTaskGroup(of: (String, [String])?.self) { group in
+      let maxConcurrentReads = 8
+      func readNext() -> Bool {
+        guard let textFile = pending.next() else { return false }
+        group.addTask {
+          guard let tree = await self.xhtmlIdTree(hrefRelativePath: textFile) else { return nil }
+          return (textFile, tree.ids)
+        }
+        return true
+      }
+      for _ in 0..<maxConcurrentReads where !readNext() { break }
+
+      var result: [String: [String]] = [:]
+      while let entry = await group.next() {
+        if let (textFile, ids) = entry {
+          result[textFile] = ids
+        }
+        _ = readNext()
+      }
+      return result
+    }
   }
 
   func getMediaOverlays() async -> [FlutterMediaOverlay]? {
@@ -495,7 +529,8 @@ extension Decoration.Style {
   }
 
   // Accepts the flat style map produced by ReaderDecorationStyle.toJson() on the Dart side:
-  // { "style": "highlight", "tint": "#RRGGBB" (optional), "isActive": true/false }
+  // { "style": "highlight", "tint": "#RRGGBB" (optional), "isActive": true/false,
+  //   "marker": { "label"|"icon", "side", "anchor" } (only for "marginMarker") }
   // `tint` is optional — when absent the decoration has no background colour.
   init(fromMap jsonMap: [String: Any]?) throws {
     guard let map = jsonMap,
@@ -506,6 +541,25 @@ extension Decoration.Style {
     }
     let isActive = map["isActive"] as? Bool ?? false
     let tintColor: Color? = (map["tint"] as? String).flatMap { Color(hex: $0) }
+
+    if styleStr == Decoration.Style.Id.marginMarker.rawValue {
+      // A marker with neither a label nor a known icon would render nothing, so reject it.
+      let marker = map["marker"] as? [String: Any]
+      let label = (marker?["label"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+      let icon = (marker?["icon"] as? String).flatMap { MarginMarkerConfig.iconPaths[$0] != nil ? $0 : nil }
+      guard label != nil || icon != nil else {
+        Log.readium.error("Decoration parse error: `marginMarker` needs a `marker` with a label or a known icon")
+        throw JSONError.parsing(Self.self)
+      }
+      let side = marker?["side"] as? String == "end" ? "end" : "start"
+      let anchor = marker?["anchor"] as? String == "page" ? "page" : "text"
+      self.init(
+        id: .marginMarker,
+        config: MarginMarkerConfig(label: label, icon: icon, side: side, anchor: anchor, tint: tintColor?.uiColor)
+      )
+      return
+    }
+
     try self.init(withStyle: styleStr, tintColor: tintColor, isActive: isActive)
   }
 }
