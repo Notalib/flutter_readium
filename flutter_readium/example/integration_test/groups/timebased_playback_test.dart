@@ -71,6 +71,69 @@ void main() {
       },
     );
 
+    testWidgets(
+      'EPUB TTS keeps the external engine for the whole session',
+      skip: kIsWeb,
+      (_) async {
+        final path = harness.fixturePath(
+          FixtureKeys.reflowableEpub,
+          reason: 'Fixture ${FixtureKeys.reflowableEpub} missing from asset bundle',
+        );
+        final tone = await _writeToneWav();
+        final utterances = <String>[];
+        final states = <ReadiumTimebasedState>[];
+        final errors = <Object>[];
+        final stateSub = harness.readium.onTimebasedPlayerStateChanged.listen(states.add);
+        addTearDown(stateSub.cancel);
+        final errorSub = harness.readium.onErrorEvent.listen(errors.add);
+        addTearDown(errorSub.cancel);
+
+        Future<void> waitFor(bool Function() done, String what) async {
+          final deadline = DateTime.now().add(const Duration(seconds: 30));
+          while (!done()) {
+            if (DateTime.now().isAfter(deadline)) {
+              fail('$what: utterances=${utterances.length} errors=$errors last=${states.lastOrNull?.state}');
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+          }
+        }
+
+        final voicesBefore = await harness.readium.ttsGetAvailableVoices();
+
+        await harness.readium.ttsSetExternalEngine((request) async {
+          utterances.add(request.text);
+          return tone.path;
+        });
+        addTearDown(() => harness.readium.ttsSetExternalEngine(null));
+
+        await harness.readium.openPublication(path);
+        await harness.readium.ttsEnable(TTSPreferences(speed: 1.0));
+        await harness.readium.play(null);
+        await waitFor(() => utterances.length >= 2 && states.any((s) => s.currentLocator != null), 'two utterances');
+        final locator = states.firstWhere((s) => s.currentLocator != null).currentLocator!;
+
+        expect(await harness.readium.ttsGetAvailableVoices(), isEmpty, reason: 'voices during external session');
+
+        await harness.readium.ttsSetExternalEngine(null);
+        var count = utterances.length;
+        await waitFor(() => utterances.length >= count + 2, 'utterances after null');
+
+        await harness.readium.play(locator);
+        count = utterances.length;
+        await waitFor(() => utterances.length >= count + 2, 'utterances after seek');
+        expect(errors, isEmpty);
+
+        await harness.readium.ttsEnable(TTSPreferences(speed: 1.0));
+        count = utterances.length;
+        final voicesAfter = await harness.readium.ttsGetAvailableVoices();
+        await harness.readium.play(null);
+        await Future<void>.delayed(const Duration(seconds: 3));
+        expect(utterances.length, count, reason: 'platform engine should have taken over');
+        expect(voicesAfter.length, voicesBefore.length);
+        await harness.readium.pause();
+      },
+    );
+
     testWidgets('media-overlay WebPub opens and plays audio on native', (_) async {
       final path = harness.fixturePath(
         FixtureKeys.overlayWebpub,
