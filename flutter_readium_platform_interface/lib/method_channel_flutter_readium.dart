@@ -190,8 +190,8 @@ class MethodChannelFlutterReadium extends FlutterReadiumPlatform {
   }
 
   @override
-  Future<void> setIOSAudioSessionConfig(IOSAudioSessionConfig config) async {
-    await methodChannel.invokeMethod<void>('setIOSAudioSessionConfig', config.toJson());
+  Future<void> setAudioSessionConfig(AudioSessionConfig config) async {
+    await methodChannel.invokeMethod<void>('setAudioSessionConfig', config.toJson());
   }
 
   @override

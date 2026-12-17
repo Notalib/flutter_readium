@@ -96,18 +96,17 @@ void main() {
       },
     );
 
-    test('setIOSAudioSessionConfig invokes the channel with a flat map (not json-encoded)', () async {
-      const config = IOSAudioSessionConfig(
-        category: IOSAudioSessionCategory.playAndRecord,
-        options: {IOSAudioSessionOption.defaultToSpeaker},
-      );
-      await methodChannelReadium.setIOSAudioSessionConfig(config);
+    test('setAudioSessionConfig invokes the channel with a flat map (not json-encoded)', () async {
+      const config = AudioSessionConfig(keepMicrophoneAvailable: true);
+      await methodChannelReadium.setAudioSessionConfig(config);
       expect(
         log,
         contains(
-          isA<MethodCall>()
-              .having((c) => c.method, 'method', 'setIOSAudioSessionConfig')
-              .having((c) => c.arguments, 'arguments', config.toJson()),
+          isA<MethodCall>().having((c) => c.method, 'method', 'setAudioSessionConfig').having(
+            (c) => c.arguments,
+            'arguments',
+            {'keepMicrophoneAvailable': true},
+          ),
         ),
       );
     });

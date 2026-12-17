@@ -578,7 +578,7 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
   /// next-opened publication.
   internal let _recoveryPolicy = AudioRecoveryPolicy.current
   /// Captured like `_recoveryPolicy`, so a recovery rebuild applies the same session.
-  private let _audioSessionConfig = IOSAudioSessionConfig.current
+  private let _audioSessionConfig = AudioSessionConfig.current
   /// Terminal-failure latch. Must be an explicit flag: inferring it from
   /// `_lastTimebasedPlayerState` is unreliable, as rebuilt navigators emit
   /// paused/loading states that would overwrite a `.failure` there.

@@ -227,32 +227,26 @@ final class AudioRecoveryPolicyTests: XCTestCase {
   }
 }
 
-final class IOSAudioSessionConfigTests: XCTestCase {
-  func testMissingMapIsReadiumDefault() {
-    XCTAssertEqual(IOSAudioSessionConfig.fromMap(nil), IOSAudioSessionConfig.readiumDefault)
-    XCTAssertEqual(IOSAudioSessionConfig.fromMap([:]), IOSAudioSessionConfig.readiumDefault)
+final class AudioSessionConfigTests: XCTestCase {
+  func testDefaultsToReadiumSession() {
+    XCTAssertEqual(AudioSessionConfig.fromMap(nil), AudioSessionConfig.readiumDefault)
+    XCTAssertEqual(AudioSessionConfig.fromMap([:]), AudioSessionConfig.readiumDefault)
+    XCTAssertEqual(
+      AudioSessionConfig.fromMap(["keepMicrophoneAvailable": false]), AudioSessionConfig.readiumDefault)
   }
 
-  func testPlayAndRecordConfigParses() {
-    let config = IOSAudioSessionConfig.fromMap([
-      "category": "playAndRecord",
-      "mode": "default",
-      "routeSharingPolicy": "default",
-      "options": ["defaultToSpeaker", "allowBluetoothA2DP", "allowBluetoothHFP", "bogus"],
-    ])
+  func testKeepMicrophoneAvailableUsesASessionIOSAccepts() throws {
+    let config = AudioSessionConfig.fromMap(["keepMicrophoneAvailable": true])
     XCTAssertEqual(config.category, .playAndRecord)
-    XCTAssertEqual(config.mode, .default)
-    XCTAssertEqual(config.routeSharingPolicy, .default)
-    XCTAssertEqual(config.options, [.defaultToSpeaker, .allowBluetoothA2DP, AVAudioSession.CategoryOptions(rawValue: 0x4)])
-  }
 
-  func testLongFormAudioFallsBackToDefaultWithoutPlayback() {
-    let config = IOSAudioSessionConfig.fromMap([
-      "category": "playAndRecord",
-      "routeSharingPolicy": "longFormAudio",
-    ])
-    XCTAssertEqual(config.routeSharingPolicy, .default)
-    XCTAssertEqual(IOSAudioSessionConfig.fromMap(["category": "playback"]).routeSharingPolicy, .longFormAudio)
+    // iOS throws on an invalid combination, and Readium only logs that error.
+    let session = AVAudioSession.sharedInstance()
+    let (category, mode, policy, options) = (
+      session.category, session.mode, session.routeSharingPolicy, session.categoryOptions
+    )
+    defer { try? session.setCategory(category, mode: mode, policy: policy, options: options) }
+    try session.setCategory(
+      config.category, mode: config.mode, policy: config.routeSharingPolicy, options: config.options)
   }
 }
 

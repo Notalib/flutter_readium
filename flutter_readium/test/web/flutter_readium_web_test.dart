@@ -62,10 +62,8 @@ void main() {
       expect(AudioRecoveryPolicy.fromJson(_decodeArg(call, 0)), policy);
     });
 
-    test('setIOSAudioSessionConfig is a no-op because browsers have no audio session', () async {
-      await plugin.setIOSAudioSessionConfig(
-        const IOSAudioSessionConfig(category: IOSAudioSessionCategory.playAndRecord),
-      );
+    test('setAudioSessionConfig is a no-op because playback does not cut off the microphone', () async {
+      await plugin.setAudioSessionConfig(const AudioSessionConfig(keepMicrophoneAvailable: true));
 
       expect(FakeReadiumReader.calls, isEmpty);
     });

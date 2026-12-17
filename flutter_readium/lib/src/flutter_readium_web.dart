@@ -106,9 +106,9 @@ class FlutterReadiumWebPlugin extends FlutterReadiumPlatform {
     JsPublicationChannel.setAudioRecoveryPolicy(jsonEncode(policy.toJson()));
   }
 
-  /// Browsers have no app-wide audio session to configure.
+  /// Playback in a browser does not cut off the microphone, so there is nothing to configure.
   @override
-  Future<void> setIOSAudioSessionConfig(IOSAudioSessionConfig config) async {}
+  Future<void> setAudioSessionConfig(AudioSessionConfig config) async {}
 
   @override
   Future<void> setCustomHeaders(Map<String, String> headers) async {

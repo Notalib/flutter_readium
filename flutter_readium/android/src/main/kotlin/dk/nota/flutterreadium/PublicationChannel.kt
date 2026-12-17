@@ -119,8 +119,10 @@ internal class PublicationMethodCallHandler : MethodChannel.MethodCallHandler {
                 return Try.success(null)
             }
 
-            // Android has no app-wide audio session like iOS; recording and playback don't conflict.
-            "setIOSAudioSessionConfig" -> return Try.success(null)
+            // Playback on Android does not cut off the microphone, so there is nothing to configure.
+            "setAudioSessionConfig" -> {
+                return Try.success(null)
+            }
 
             "setCssInjections" -> {
                 @Suppress("UNCHECKED_CAST")

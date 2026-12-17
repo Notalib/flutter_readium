@@ -61,12 +61,12 @@ class FlutterReadium {
   Future<void> setAudioRecoveryPolicy(AudioRecoveryPolicy policy) =>
       _readiumCall(() => _platform.setAudioRecoveryPolicy(policy));
 
-  /// Sets the iOS `AVAudioSession` configuration Readium applies when audiobook or TTS
-  /// playback starts, e.g. [IOSAudioSessionCategory.playAndRecord] for an app that listens
-  /// to the microphone during playback. Call it before opening a publication: navigators
-  /// keep the configuration they were created with. Has no effect on Android and web.
-  Future<void> setIOSAudioSessionConfig(IOSAudioSessionConfig config) =>
-      _readiumCall(() => _platform.setIOSAudioSessionConfig(config));
+  /// Configures how audiobook and TTS playback shares audio with the rest of the app, e.g.
+  /// [AudioSessionConfig.keepMicrophoneAvailable] for an app that listens during playback.
+  /// Call it before opening a publication: navigators keep the configuration they were
+  /// created with.
+  Future<void> setAudioSessionConfig(AudioSessionConfig config) =>
+      _readiumCall(() => _platform.setAudioSessionConfig(config));
 
   /// Sets the default EPUB preferences that will be applied to all opened publications, unless overridden by publication-specific preferences.
   void setDefaultPreferences(EPUBPreferences preferences) {
