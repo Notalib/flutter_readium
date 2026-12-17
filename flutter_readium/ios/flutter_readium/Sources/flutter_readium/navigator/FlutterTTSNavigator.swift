@@ -18,6 +18,7 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
   @Published internal var playingWordRange: Locator?
   internal var subscriptions: Set<AnyCancellable> = []
   internal var progressionLookup: [AnyURL: [Locator]] = [:]
+  private var resumeAfterInterruption = false
 
   public var publication: Publication {
     get {
@@ -74,6 +75,39 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
     self.synthesizer?.delegate = self
 
     self.setupNavigatorStateListeners()
+    self.setupInterruptionListener()
+  }
+
+  /// Pauses for calls, Siri and other apps' audio. Neither engine reports these, so the state would stay `playing`.
+  private func setupInterruptionListener() {
+    NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
+      .receive(on: DispatchQueue.main)
+      .sink { [weak self] notification in
+        self?.handleInterruption(notification)
+      }
+      .store(in: &subscriptions)
+  }
+
+  private func handleInterruption(_ notification: Notification) {
+    guard let info = notification.userInfo,
+          let rawType = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+          let type = AVAudioSession.InterruptionType(rawValue: rawType) else {
+      return
+    }
+    switch type {
+    case .began:
+      guard case .playing = synthesizer?.state else { return }
+      resumeAfterInterruption = true
+      synthesizer?.pause()
+    case .ended:
+      let options = AVAudioSession.InterruptionOptions(rawValue: info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+      if resumeAfterInterruption && options.contains(.shouldResume) {
+        synthesizer?.resume()
+      }
+      resumeAfterInterruption = false
+    @unknown default:
+      break
+    }
   }
 
   private func setupNavigatorStateListeners() -> Void {
@@ -134,6 +168,7 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
   }
 
   public func pause() async -> Void {
+    resumeAfterInterruption = false
     self.synthesizer?.pause()
   }
 
