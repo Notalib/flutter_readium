@@ -35,10 +35,6 @@ class BookshelfPageState extends State<BookshelfPage> {
   // into app storage) and persisted across restarts by PickedBooksStore.
   final Set<String> _pickedUrls = {};
 
-  /// Display names for web byte-picks, keyed by their virtual URL. The URL
-  /// ends in `manifest.json`, so without this the shelf cannot tell books apart.
-  final Map<String, String> _pickedNames = {};
-
   @override
   void initState() {
     super.initState();
@@ -267,39 +263,23 @@ class BookshelfPageState extends State<BookshelfPage> {
 
   /// Opens the OS file picker and, on success, adds the picked publication to
   /// the shelf in place (no copy into app storage) and persists its URL.
-  /// On web, zip-packaged publications are picked as bytes and opened through
-  /// the plugin's service worker, which serves them at a session-local URL.
+  /// On web a picked zip archive opens straight into the reader instead: its
+  /// virtual URL is deleted when the publication closes, so it cannot sit on the shelf.
   Future<void> _pickAndAddPublication() async {
+    if (kIsWeb) return _pickAndOpenArchive();
     try {
-      final Publication publication;
-      final String url;
-      if (kIsWeb) {
-        final picked = await DeviceFileImporter.pickPublicationBytes();
-        if (picked == null) return; // User canceled.
-        publication = await _flutterReadiumPlugin.openPublicationFromBytes(picked.bytes, picked.name);
-        final virtualUrl = publication.links.firstWhereOrNull((final link) => link.rels.contains('self'))?.href;
-        if (virtualUrl == null) {
-          _toast('Could not open the selected file as a publication');
-          return;
-        }
-        url = virtualUrl;
-        _pickedNames[url] = picked.name;
-      } else {
-        final pickedUrl = await DeviceFileImporter.pickPublicationUrl();
-        if (pickedUrl == null) return; // User canceled.
-        url = pickedUrl;
-        final loaded = await loadPublicationFromUrl(url);
-        if (loaded == null) {
-          _toast('Could not open the selected file as a publication');
-          return;
-        }
-        publication = loaded;
-      }
+      final url = await DeviceFileImporter.pickPublicationUrl();
+      if (url == null) return; // User canceled.
       if (_pickedUrls.contains(url)) {
         _toast('Publication is already on the bookshelf');
         return;
       }
-      if (!kIsWeb) await PickedBooksStore.add(url); // The virtual URL does not survive a reload.
+      final publication = await loadPublicationFromUrl(url);
+      if (publication == null) {
+        _toast('Could not open the selected file as a publication');
+        return;
+      }
+      await PickedBooksStore.add(url);
       if (!mounted) return;
       setState(() {
         _pickedUrls.add(url);
@@ -307,6 +287,29 @@ class BookshelfPageState extends State<BookshelfPage> {
         _testPublicationURLs = [..._testPublicationURLs, url];
         _sortPublicationsInPlace();
       });
+    } on UnsupportedFormatException catch (e) {
+      _toast(e.toString());
+    } on Object catch (e) {
+      _log.severe('Error picking publication: $e');
+      _toast('Error picking file: $e');
+    }
+  }
+
+  /// Web: opens a picked zip archive from its bytes and goes straight to the player.
+  Future<void> _pickAndOpenArchive() async {
+    try {
+      final picked = await DeviceFileImporter.pickPublicationBytes();
+      if (picked == null) return; // User canceled.
+      final publication = await _flutterReadiumPlugin.openPublicationFromBytes(picked.bytes, picked.name);
+      final url = publication.links.firstWhereOrNull((final link) => link.rels.contains('self'))?.href;
+      if (url == null) {
+        _toast('Could not open the selected file as a publication');
+        return;
+      }
+      if (!mounted) return;
+      context.read<PlayerControlsBloc>().resetCurrentLocator();
+      context.read<PublicationBloc>().add(OpenPublication(publicationUrl: url));
+      Navigator.restorablePushNamed(context, '/player');
     } on UnsupportedFormatException catch (e) {
       _toast(e.toString());
     } on Object catch (e) {
@@ -457,7 +460,7 @@ class BookshelfPageState extends State<BookshelfPage> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'File: ${_pickedNames[publicationUrl] ?? publicationUrl.split('/').last}',
+                            'File: ${publicationUrl.split('/').last}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context).textTheme.bodySmall?.copyWith(
