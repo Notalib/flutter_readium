@@ -7,6 +7,7 @@ import XCTest
 /// Speaks each utterance until it is cancelled.
 private final class FakeEngine: TTSEngine {
   private(set) var spoken: [String] = []
+  private(set) var cancelled = 0
   let availableVoices: [TTSVoice] = []
 
   func speak(
@@ -15,6 +16,9 @@ private final class FakeEngine: TTSEngine {
   ) async -> Result<Void, TTSError> {
     await MainActor.run { spoken.append(utterance.text) }
     try? await Task.sleep(nanoseconds: 60_000_000_000)
+    if Task.isCancelled {
+      await MainActor.run { cancelled += 1 }
+    }
     return .success(())
   }
 }
@@ -39,10 +43,13 @@ private final class FakeContent: ContentService, Content, ContentIterator {
 @MainActor
 final class TTSInterruptionTests: XCTestCase {
   private let sentence = "Call me Ishmael."
+  private let secondSentence = "Some years ago I thought I would sail about a little."
 
   private func makeNavigator() -> FlutterTTSNavigator {
     var services = PublicationServicesBuilder()
-    services.setContentServiceFactory { [sentence] _ in FakeContent(text: sentence) }
+    services.setContentServiceFactory { [sentence, secondSentence] _ in
+      FakeContent(text: "\(sentence) \(secondSentence)")
+    }
     let publication = Publication(
       manifest: Manifest(
         metadata: Metadata(title: "Test"),
@@ -123,6 +130,33 @@ final class TTSInterruptionTests: XCTestCase {
 
     XCTAssertTrue(isPaused(navigator))
     XCTAssertEqual(engine.spoken.count, 1)
+    navigator.dispose()
+  }
+
+  func testKeepsPlayingWhenTheUserResumedBeforeTheInterruptionEnded() async {
+    let (navigator, engine) = await makePlaying()
+
+    await interrupt(.began)
+    await navigator.resume()
+    await waitUntil("user resumed") { engine.spoken.count == 2 }
+    await interrupt(.ended, shouldResume: true)
+
+    XCTAssertEqual(engine.cancelled, 1, "only the interrupted utterance is cancelled")
+    XCTAssertEqual(engine.spoken.count, 2)
+    navigator.dispose()
+  }
+
+  func testToggleContinuesFromThePausedUtterance() async {
+    let (navigator, engine) = await makePlaying()
+    _ = await navigator.seekForward()
+    await waitUntil("second utterance") { engine.spoken.count == 2 }
+
+    await navigator.togglePlayPause()
+    XCTAssertTrue(isPaused(navigator))
+    await navigator.togglePlayPause()
+
+    await waitUntil("resumed utterance") { engine.spoken.count == 3 }
+    XCTAssertEqual(engine.spoken.last?.trimmingCharacters(in: .whitespaces), secondSentence)
     navigator.dispose()
   }
 

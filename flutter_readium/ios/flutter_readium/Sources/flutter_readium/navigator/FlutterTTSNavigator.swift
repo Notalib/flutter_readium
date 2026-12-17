@@ -19,6 +19,7 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
   internal var subscriptions: Set<AnyCancellable> = []
   internal var progressionLookup: [AnyURL: [Locator]] = [:]
   private var resumeAfterInterruption = false
+  private var remoteCommandsSetUp = false
 
   public var publication: Publication {
     get {
@@ -102,7 +103,8 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
       synthesizer?.pause()
     case .ended:
       let options = AVAudioSession.InterruptionOptions(rawValue: info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
-      if resumeAfterInterruption && options.contains(.shouldResume) {
+      // The user may have started playback again, and resume() on a playing synthesizer silences it.
+      if resumeAfterInterruption, options.contains(.shouldResume), case .paused = synthesizer?.state {
         synthesizer?.resume()
       }
       resumeAfterInterruption = false
@@ -161,6 +163,9 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
   public func play(fromLocator: Locator?) async -> Void {
     self.synthesizer?.start(from: fromLocator ?? initialLocator)
     nowPlayingUpdater.setupNowPlayingInfo()
+    // Once only: it adds remote-command targets without removing old ones.
+    guard !remoteCommandsSetUp else { return }
+    remoteCommandsSetUp = true
     nowPlayingUpdater.setupCommandCenterControls(
       preferredIntervals: [],
       skipTrackEnabled: true,
@@ -181,9 +186,12 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
     guard let synth = self.synthesizer else {
       return
     }
-    if case .playing(_,_) = synth.state {
+    switch synth.state {
+    case .playing:
       await self.pause()
-    } else {
+    case .paused:
+      await self.resume()
+    case .stopped:
       await self.play(fromLocator: nil)
     }
   }
