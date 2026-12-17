@@ -181,7 +181,8 @@ public class NowPlayingInfoUpdater {
     let rcc = MPRemoteCommandCenter.shared()
 
     func on(_ command: MPRemoteCommand, _ block: @escaping (FlutterTimebasedNavigator, MPRemoteCommandEvent) -> Void) {
-      command.addTarget { [weak self] event in
+      // The command center keeps its targets, so a strong navigator would never be freed.
+      command.addTarget { [weak self, weak timebasedNavigator] event in
         guard let _ = self,
               let navigator = timebasedNavigator else {
           return .noActionableNowPlayingItem

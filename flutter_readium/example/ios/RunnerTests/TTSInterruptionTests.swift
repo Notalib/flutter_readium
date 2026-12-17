@@ -137,4 +137,17 @@ final class TTSInterruptionTests: XCTestCase {
     XCTAssertEqual(engine.spoken.count, 1)
     navigator.dispose()
   }
+
+  func testNavigatorIsFreedAfterDispose() async {
+    ExternalTTSBridge.shared.enabled = true
+    defer { ExternalTTSBridge.shared.enabled = false }
+    weak var weakNavigator: FlutterTTSNavigator?
+    do {
+      let navigator = makeNavigator()
+      weakNavigator = navigator
+      await navigator.play(fromLocator: nil)
+      navigator.dispose()
+    }
+    await waitUntil("navigator freed") { weakNavigator == nil }
+  }
 }

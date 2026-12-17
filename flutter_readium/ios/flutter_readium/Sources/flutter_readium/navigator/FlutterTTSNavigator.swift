@@ -54,22 +54,23 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
   }
 
   public func initNavigator() -> Void {
+    let engine: TTSEngine
     if ExternalTTSBridge.shared.enabled {
-      self.engine = ExternalTTSEngine(speed: { [weak self] in
+      engine = ExternalTTSEngine(speed: { [weak self] in
         (self?.preferences.rate ?? AVSpeechUtteranceDefaultSpeechRate) / AVSpeechUtteranceDefaultSpeechRate
       })
     } else {
-      self.engine = AVTTSEngine()
+      engine = AVTTSEngine()
     }
+    self.engine = engine
     self.synthesizer = PublicationSpeechSynthesizer(
       publication: publication,
       config: PublicationSpeechSynthesizer.Configuration(
         defaultLanguage: preferences.overrideLanguage,
         voiceIdentifier: preferences.voiceIdentifier,
       ),
-      engineFactory: {
-        return self.engine!
-      }
+      // The synthesizer keeps this closure, so capturing self would leak the navigator.
+      engineFactory: { engine }
     )!
     (engine as? AVTTSEngine)?.delegate = self
     self.synthesizer?.delegate = self
