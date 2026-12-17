@@ -2,8 +2,9 @@ import XCTest
 import ReadiumShared
 @testable import flutter_readium
 
-private func makeItem(audio: String, text: String, position: Int = 0) -> FlutterMediaOverlayItem {
-  FlutterMediaOverlayItem(audio: audio, text: text, position: position)
+private func makeItem(audio: String, text: String, position: Int = 0,
+                      readingOrderDuration: TimeInterval? = nil) -> FlutterMediaOverlayItem {
+  FlutterMediaOverlayItem(audio: audio, text: text, position: position, readingOrderDuration: readingOrderDuration)
 }
 
 private func makeOverlay(_ items: [FlutterMediaOverlayItem]) -> FlutterMediaOverlay {
@@ -11,8 +12,6 @@ private func makeOverlay(_ items: [FlutterMediaOverlayItem]) -> FlutterMediaOver
 }
 
 private func htmlLocator(href: String, fragment: String? = nil) -> Locator {
-  // Use a #-prefixed fragment so Locator.textId picks it up via
-  // `locations.fragments.first(where: { $0.hasPrefix("#") })`.
   let frags: [String] = fragment.map { ["#\($0)"] } ?? []
   return Locator(
     href: URL(string: href)!,
@@ -79,8 +78,89 @@ final class FlutterMediaOverlayTests: XCTestCase {
     let loc = htmlLocator(href: "chap3.xhtml", fragment: "p1")
     XCTAssertNil(overlay.itemFromLocator(loc, allowResourceFallback: true))
   }
-}
 
+  // MARK: Unambiguous text-id lookup across overlays
+
+  private func cue(audio: String, text: String) -> FlutterMediaOverlayItem {
+    makeItem(audio: audio, text: text, readingOrderDuration: 36)
+  }
+
+  private func anchorLocator(href: String = "chapter.xhtml", fragments: [String] = ["t=4"],
+                             selector: String? = "#target", mediaType: MediaType = .xhtml) -> Locator {
+    var locator = Locator(href: AnyURL(string: href)!, mediaType: mediaType,
+                          locations: .init(fragments: fragments, progression: 1.0 / 3.0))
+    if let selector { locator.locations.otherLocations["cssSelector"] = .string(selector) }
+    return locator
+  }
+
+  @MainActor
+  private func navigator(_ overlays: [FlutterMediaOverlay]) -> FlutterMediaOverlayNavigator {
+    let publication = Publication(manifest: Manifest(metadata: Metadata(title: "Anchor test"),
+      readingOrder: [Link(href: "chapter.xhtml", mediaType: .xhtml, duration: 36)]))
+    let navigator = FlutterMediaOverlayNavigator(publication: publication, preferences: FlutterAudioPreferences(), initialLocator: nil)
+    navigator.mediaOverlays = overlays
+    return navigator
+  }
+
+  @MainActor
+  func testTextIdMustIdentifyExactlyOneAudioFileAndOtherwiseKeepsTimeLookup() {
+    let first = cue(audio: "first.mp3#t=0,12", text: "chapter.xhtml#target")
+    let second = cue(audio: "second.mp3#t=0,12", text: "chapter.xhtml#target")
+    let cases: [(String, [FlutterMediaOverlayItem], String?)] = [
+      ("unique", [cue(audio: "first.mp3#t=0,12", text: "chapter.xhtml#other"), second], "second.mp3"),
+      ("ambiguous", [first, second], nil),
+      ("missing", [cue(audio: "first.mp3#t=0,12", text: "chapter.xhtml#other")], nil),
+      ("multiple cues in one file", [second, cue(audio: "second.mp3#t=5,12", text: "chapter.xhtml#target")], "second.mp3"),
+      ("same ID in another resource", [first, cue(audio: "second.mp3#t=0,12", text: "other.xhtml#target")], "first.mp3"),
+    ]
+    for (name, items, expected) in cases {
+      let overlays = items.map { makeOverlay([$0]) }
+      XCTAssertEqual(FlutterMediaOverlay.unambiguousItemFromTextId(in: overlays, for: anchorLocator())?.audioFile, expected, name)
+      let mapped = navigator(overlays).mapTextLocatorToMediaOverlayAudioLocator(anchorLocator())
+      XCTAssertEqual(mapped?.href.string, expected ?? "first.mp3", name)
+      XCTAssertEqual(mapped?.timeOffset, 4, name)
+    }
+  }
+
+  @MainActor
+  func testCssSelectorAndBothFragmentFormsIdentifyTheSameTrack() {
+    let reader = navigator([
+      makeOverlay([cue(audio: "first.mp3#t=0,12", text: "chapter.xhtml#other")]),
+      makeOverlay([cue(audio: "second.mp3#t=0,12", text: "chapter.xhtml#target")]),
+    ])
+    let cases = [anchorLocator(), anchorLocator(fragments: ["target", "t=4"], selector: nil),
+      anchorLocator(fragments: ["#target", "t=4"], selector: nil), anchorLocator(fragments: ["other", "t=4"])]
+    for request in cases {
+      let mapped = reader.mapTextLocatorToMediaOverlayAudioLocator(request)
+      XCTAssertEqual(mapped?.href.string, "second.mp3")
+      XCTAssertEqual(mapped?.timeOffset, 4)
+    }
+  }
+
+  func testTextIdResourceMatchingNormalizesEncodingPathsAndPublicationPrefix() {
+    let overlays = [makeOverlay([cue(audio: "second.mp3#t=0,12", text: "EPUB/my chapter.xhtml#target")])]
+    let baseURL = HTTPURL(string: "https://example.com/publication/")!
+    let hrefs = ["EPUB/my%20chapter.xhtml", "/EPUB/my%20chapter.xhtml", "EPUB/./my%20chapter.xhtml?source=bookmark#target",
+      "/publication/EPUB/my%20chapter.xhtml", "https://example.com/publication/EPUB/my%20chapter.xhtml"]
+    for href in hrefs {
+      XCTAssertEqual(FlutterMediaOverlay.unambiguousItemFromTextId(in: overlays, for: anchorLocator(href: href), baseURL: baseURL)?.audioFile,
+                     "second.mp3", href)
+    }
+    for href in ["other/my%20chapter.xhtml", "https://other.example/publication/EPUB/my%20chapter.xhtml"] {
+      XCTAssertNil(FlutterMediaOverlay.unambiguousItemFromTextId(in: overlays, for: anchorLocator(href: href), baseURL: baseURL), href)
+    }
+  }
+
+  @MainActor
+  func testEmptyMissingAndNonHtmlTextIdsLeaveTheFallbackAvailable() {
+    let overlays = [makeOverlay([cue(audio: "first.mp3#t=0,12", text: "chapter.xhtml")])]
+    for request in [anchorLocator(selector: "#"), anchorLocator(selector: nil), anchorLocator(mediaType: .mp3)] {
+      XCTAssertNil(FlutterMediaOverlay.unambiguousItemFromTextId(in: overlays, for: request))
+      XCTAssertEqual(navigator(overlays).mapTextLocatorToMediaOverlayAudioLocator(request)?.href.string, "first.mp3")
+    }
+    XCTAssertNil(FlutterMediaOverlay.unambiguousItemFromTextId(in: [], for: anchorLocator()))
+  }
+}
 
 final class FlutterMediaOverlayTocTests: XCTestCase {
   private func parse(_ narration: String, toc: [String]) -> FlutterMediaOverlay {

@@ -174,7 +174,7 @@ data class FlutterMediaOverlayItem(
             Locator(
                 href,
                 mediaType = MediaType.XHTML,
-                title = title,
+                title = title.takeIf { it.isNotEmpty() },
                 locations =
                     Locator.Locations(
                         listOfNotNull(syncTextFragment),
@@ -217,7 +217,7 @@ data class FlutterMediaOverlayItem(
         Url.invoke(audioFile)?.let { href ->
             Locator(
                 href,
-                title = title,
+                title = title.takeIf { it.isNotEmpty() },
                 mediaType = audioMediaType,
                 locations =
                     Locator.Locations(
