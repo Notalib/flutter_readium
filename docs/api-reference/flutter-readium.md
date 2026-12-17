@@ -76,7 +76,7 @@ Available voices include the platform identifier, name, language, network status
 | `audioFadeOutAndPause(duration)` | Fade to silence, pause, and set the volume back, for example when a sleep timer ends |
 | `audioCancelFadeOut()` | Cancel a running fade and keep playing at the set volume |
 
-`audioFadeOutAndPause` returns `true` once playback is paused, and `false` if the fade was cancelled. The volume is back when it completes, so later playback is never quiet, also from the lock screen. `play`, `resume`, `audioEnable`, `ttsEnable`, `stop` and `closePublication` cancel it, and so does a skip from the lock screen or a headset; `pause` pauses at once. Seeking and navigation from the app do not cancel it, so call `audioCancelFadeOut` when the user does that. TTS volume cannot change: call `pause` for TTS instead. Design and alternatives: [ADR 0004](../adr/0004-audio-output-volume.md).
+`audioFadeOutAndPause` returns `true` once playback is paused, and `false` if the fade was cancelled. The volume is back when it completes, so later playback is never quiet, also from the lock screen. `play`, `resume`, `audioEnable`, `ttsEnable`, `stop` and `closePublication` cancel it, and so does a skip from the lock screen or a headset on Android and iOS (web does not report those); `pause` pauses at once. Seeking and navigation from the app do not cancel it, so call `audioCancelFadeOut` when the user does that. TTS volume cannot change: call `pause` for TTS instead. Design and alternatives: [ADR 0004](../adr/0004-audio-output-volume.md).
 
 ```dart
 await reader.audioSetVolume(0.3); // the first sound of the next audiobook is already at 0.3

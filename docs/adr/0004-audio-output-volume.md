@@ -27,14 +27,14 @@ Separately, a pause could be undone by the plugin or the toolkit it wraps:
 - Each platform writes the player directly: iOS `AVPlayer.volume`, Android Media3 `Player.volume`, web the toolkit's `WebAudioEngine.setVolume`. On iOS and web every preference conversion also carries the volume, so `submitPreferences` never resets it. If the player can't be reached, the call logs once and only new navigators get the value.
 - A pause holds:
   - **iOS:** the plugin advances to the next resource itself and plays only if playback is still intended.
-  - **Android:** recovery rebuilds the player but leaves it paused if the app paused.
+  - **Android:** recovery rebuilds the player but leaves it paused if the app paused. A pause while it checks the rebuilt player ends the recovery instead of failing it.
   - **Web:** fixed in the toolkit ([readium/ts-toolkit#310](https://github.com/readium/ts-toolkit/pull/310), `@readium/navigator` 2.19.0), which the plugin now requires. The plugin has no workaround of its own.
 - The plugin owns the fade. `audioFadeOutAndPause(duration)` fades to silence, pauses, and sets the volume back. It is written once, in shared Dart (`AudioFader`), on top of `audioSetVolume` and `pause`, and has no native code.
   - The player gets the app's volume times a fade gain. The gain is below 1 only while a fade runs, so a fade never overwrites the app's volume.
   - The fade always sets the gain back before it completes, also when it is cancelled or fails. It does so once the player reports that it stopped, so the end of the audio is not heard at full volume. If no stop is reported within 2 seconds, it sets the volume back anyway: hearing audio is better than playing on silently.
   - Calls that start playback (`play`, `resume`, `audioEnable`, `ttsEnable`) cancel the fade and set the volume back first. `pause` pauses at once.
   - Seeking and navigation from the app do not cancel the fade, because apps also navigate by themselves, for example to keep text and audio in step. Cancelling then would keep a sleeping user's book playing. Apps call `audioCancelFadeOut` when the user acts.
-  - A skip from the lock screen or a headset cancels the fade, because only a user can send it.
+  - On Android and iOS, a skip from the lock screen or a headset cancels the fade, because only a user can send it. Web does not: the toolkit handles the browser's media keys itself and does not report them.
 - The plugin has no "pause at position" logic and no sleep timer. Apps decide when to fade and for how long.
 
 ## Consequences

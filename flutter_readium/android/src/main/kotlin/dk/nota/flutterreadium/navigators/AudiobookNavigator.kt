@@ -92,6 +92,24 @@ internal fun shouldResumeAfterRecovery(
     appIntentSinceFailure: Boolean?,
 ): Boolean = appIntentSinceFailure ?: playWhenReadyAtFailure
 
+internal enum class RecoveryOutcome { PLAYING, PAUSED, FAILED }
+
+/**
+ * How a recovery attempt ended, or null while it is undecided. A paused player never advances,
+ * so a pause ends the attempt instead of counting as a failure.
+ */
+internal fun recoveryOutcome(
+    failed: Boolean,
+    playWhenReady: Boolean,
+    advanced: Boolean,
+): RecoveryOutcome? =
+    when {
+        failed -> RecoveryOutcome.FAILED
+        !playWhenReady -> RecoveryOutcome.PAUSED
+        advanced -> RecoveryOutcome.PLAYING
+        else -> null
+    }
+
 internal class AudioResourceLoadingWatchdog(
     private val timeoutMillis: Long,
 ) {
@@ -930,8 +948,18 @@ open class AudiobookNavigator(
                             withMainContext { navigator.play() }
 
                             val verifyTimeoutMs = (recoveryPolicy.connectionTimeoutSeconds * 1000).toLong()
-                            if (playbackAdvanced(navigator, withinMillis = verifyTimeoutMs)) {
-                                return@launch // recovered - regular state emissions resume
+                            when (awaitRecoveryOutcome(navigator, withinMillis = verifyTimeoutMs)) {
+                                // Regular state emissions resume.
+                                RecoveryOutcome.PLAYING -> {
+                                    return@launch
+                                }
+
+                                RecoveryOutcome.PAUSED -> {
+                                    timebaseListener.onTimebasedPlaybackStateChanged(TimebasedState.Paused)
+                                    return@launch
+                                }
+
+                                RecoveryOutcome.FAILED -> {}
                             }
                         }
                     }
@@ -945,24 +973,26 @@ open class AudiobookNavigator(
     }
 
     /**
-     * True once [offsetAdvanced] within [withinMillis]. Being in a Ready/playing state
-     * alone is not a reliable recovery signal.
+     * Waits for [recoveryOutcome], or fails after [withinMillis]. Being in a Ready/playing
+     * state alone is not a reliable recovery signal.
      */
-    private suspend fun playbackAdvanced(
+    private suspend fun awaitRecoveryOutcome(
         navigator: AudioNavigator<ExoPlayerSettings, ExoPlayerPreferences>,
         withinMillis: Long,
-    ): Boolean {
+    ): RecoveryOutcome {
         val startOffset = navigator.playback.value.offset
         val deadline = SystemClock.elapsedRealtime() + withinMillis
 
         while (SystemClock.elapsedRealtime() < deadline && isActive) {
-            if (offsetAdvanced(navigator, startOffset)) return true
-            if (navigator.playback.value.state is AudioNavigator.State.Failure<*>) {
-                return false
-            }
             delay(500)
+            recoveryOutcome(
+                failed = navigator.playback.value.state is AudioNavigator.State.Failure<*>,
+                // From the player: the playback flow can still lag behind the play() just sent.
+                playWhenReady = withMainContext { navigator.asMedia3Player().playWhenReady },
+                advanced = offsetAdvanced(navigator, startOffset),
+            )?.let { return it }
         }
-        return false
+        return RecoveryOutcome.FAILED
     }
 
     /**

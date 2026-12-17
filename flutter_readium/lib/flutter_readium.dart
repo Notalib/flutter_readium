@@ -293,8 +293,8 @@ class FlutterReadium {
   /// paused it early. Returns false if the fade was cancelled, by
   /// [audioCancelFadeOut], by [play], [resume], [audioEnable], [ttsEnable],
   /// [stop] or [closePublication], or by a skip from the lock screen or a
-  /// headset. Seeking and navigation from the app do not cancel it. A call
-  /// during a fade joins that fade.
+  /// headset (Android and iOS only). Seeking and navigation from the app do not
+  /// cancel it. A call during a fade joins that fade.
   ///
   /// Call it while audio plays. TTS volume cannot change, so TTS keeps speaking
   /// for [duration] and is then paused; call [pause] for TTS instead.
