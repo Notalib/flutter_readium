@@ -1,8 +1,8 @@
 import { zipSync, strToU8 } from "fflate";
 
-// Installs the `self`, IndexedDB and Cache Storage stubs; must load before "./sw".
-import { listeners, idbData, cachesStore, cachePuts } from "./swScopeStub";
-import { zipCacheName } from "../utils/zipVirtual";
+// Installs the `self` and Cache Storage stubs; must load before "../sw".
+import { listeners, cachesStore, cachePuts, cacheFaults } from "./swScopeStub";
+import { UnpackZipReply, zipCacheName } from "../utils/zipVirtual";
 import "../sw";
 
 const ZIP_ID = "id-1";
@@ -12,6 +12,24 @@ const zipBytes = zipSync({
   "images/cover.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
   "track.mp3": track,
 });
+
+/** Sends an `unpack-zip` message the way the page does and returns the worker's reply. */
+async function unpackZip(
+  id: string,
+  bytes: Uint8Array,
+  title?: string,
+  base = `https://app.example/readium-zip/${id}/`
+): Promise<UnpackZipReply> {
+  const replies: UnpackZipReply[] = [];
+  const pending: Promise<unknown>[] = [];
+  listeners.get("message")!({
+    data: { type: "unpack-zip", id, base, bytes, title },
+    ports: [{ postMessage: (reply: UnpackZipReply) => replies.push(reply) }],
+    waitUntil: (p: Promise<unknown>) => pending.push(p),
+  });
+  await Promise.all(pending);
+  return replies[0];
+}
 
 async function fetchVirtual(
   path: string,
@@ -42,11 +60,11 @@ async function fetchFollowingRedirect(path: string): Promise<Response> {
   return fetchVirtual(new URL(first.headers.get("location")!).pathname);
 }
 
-beforeEach(() => {
-  idbData.clear();
+beforeEach(async () => {
   cachesStore.clear();
   cachePuts.length = 0;
-  idbData.set(ZIP_ID, { bytes: zipBytes, title: "Zipped", ts: Date.now() });
+  cacheFaults.failPuts = false;
+  expect(await unpackZip(ZIP_ID, zipBytes, "Zipped")).toEqual({ ok: true });
 });
 
 describe("service worker fetch handling", () => {
@@ -71,7 +89,7 @@ describe("service worker fetch handling", () => {
 
   it("serves a raw href whose percent sequence is malformed", async () => {
     const rawZip = zipSync({ "bad%zz.xhtml": strToU8("<html/>"), "manifest.json": strToU8('{"metadata":{"title":"t"}}') });
-    idbData.set("raw-zip", { bytes: rawZip, ts: Date.now() });
+    await unpackZip("raw-zip", rawZip);
     const response = await fetchFollowingRedirect("/readium-zip/raw-zip/bad%zz.xhtml");
     expect(response.status).toBe(200);
   });
@@ -83,21 +101,45 @@ describe("service worker fetch handling", () => {
     expect(await response.text()).toBe("");
   });
 
-  it("404s unknown publications and entries", async () => {
-    expect((await fetchVirtual("/readium-zip/other/manifest.json")).status).toBe(404);
+  it("404s unknown entries", async () => {
     expect((await fetchVirtual(`/readium-zip/${ZIP_ID}/missing.xhtml`)).status).toBe(404);
   });
 
-  it("rejects EPUB bytes with a clear 415 instead of a fake image gallery", async () => {
+  it("404s an unknown publication without creating a cache for it", async () => {
+    const before = [...cachesStore.keys()];
+    expect((await fetchVirtual("/readium-zip/other/manifest.json")).status).toBe(404);
+    expect([...cachesStore.keys()]).toEqual(before);
+  });
+
+  it("rejects EPUB bytes instead of building a fake image gallery, leaving no cache", async () => {
     const epub = zipSync({
       mimetype: strToU8("application/epub+zip"),
       "META-INF/container.xml": strToU8("<container/>"),
       "OEBPS/cover.png": new Uint8Array([1]),
     });
-    idbData.set("epub", { bytes: epub, ts: Date.now() });
-    const response = await fetchVirtual("/readium-zip/epub/manifest.json");
-    expect(response.status).toBe(415);
-    expect(await response.text()).toContain("EPUB");
+    const reply = await unpackZip("epub", epub);
+    expect(reply).toMatchObject({ ok: false, code: "FormatNotSupported" });
+    expect((reply as { message: string }).message).toContain("EPUB");
+    expect(cachesStore.has(zipCacheName("epub"))).toBe(false);
+  });
+
+  it("rejects bytes that are not a zip, leaving no cache", async () => {
+    expect(await unpackZip("junk", strToU8("not a zip"))).toMatchObject({ ok: false, code: "FormatNotSupported" });
+    expect(cachesStore.has(zipCacheName("junk"))).toBe(false);
+  });
+
+  it("rejects an archive with neither a manifest nor images, leaving no cache", async () => {
+    const reply = await unpackZip("text", zipSync({ "readme.txt": strToU8("hi") }));
+    expect(reply).toMatchObject({ ok: false, code: "FormatNotSupported" });
+    expect(cachesStore.has(zipCacheName("text"))).toBe(false);
+  });
+
+  it("replies Unavailable and leaves no cache when storage rejects the entries", async () => {
+    cacheFaults.failPuts = true;
+    const reply = await unpackZip("full", zipBytes);
+    expect(reply).toMatchObject({ ok: false, code: "Unavailable" });
+    expect((reply as { message: string }).message).toContain("Not enough browser storage");
+    expect(cachesStore.has(zipCacheName("full"))).toBe(false);
   });
 
   it("synthesizes a DiViNa manifest for an image-only CBZ, natural-sorted", async () => {
@@ -107,7 +149,7 @@ describe("service worker fetch handling", () => {
       "page-1.png": new Uint8Array([3]),
       "cover.jpg": new Uint8Array([4]),
     });
-    idbData.set("cbz", { bytes: cbz, title: "My Comic", ts: Date.now() });
+    await unpackZip("cbz", cbz, "My Comic");
     const manifest = await (await fetchVirtual("/readium-zip/cbz/manifest.json")).json();
     expect(manifest.metadata.title).toBe("My Comic");
     expect(manifest.metadata.conformsTo[0]).toContain("divina");
@@ -127,7 +169,7 @@ describe("service worker fetch handling", () => {
       "page#1.png": new Uint8Array([1]),
       "page#2.png": new Uint8Array([2]),
     });
-    idbData.set("hash-cbz", { bytes: cbz, title: "t", ts: Date.now() });
+    await unpackZip("hash-cbz", cbz, "t");
     const manifest = await (await fetchVirtual("/readium-zip/hash-cbz/manifest.json")).json();
     expect(manifest.readingOrder.map((l: { href: string }) => l.href)).toEqual([
       "page%231.png",
@@ -135,18 +177,6 @@ describe("service worker fetch handling", () => {
     ]);
     expect(Array.from(new Uint8Array(await (await fetchVirtual("/readium-zip/hash-cbz/page%231.png")).arrayBuffer()))).toEqual([1]);
     expect(Array.from(new Uint8Array(await (await fetchVirtual("/readium-zip/hash-cbz/page%232.png")).arrayBuffer()))).toEqual([2]);
-  });
-
-  it("unpacks a fresh archive once for concurrent requests", async () => {
-    // A manifest plus its resource arriving together must share one decompress,
-    // not each unpack the whole archive: two entries, so two puts total.
-    const [manifest, image] = await Promise.all([
-      fetchVirtual(`/readium-zip/${ZIP_ID}/manifest.json`),
-      fetchVirtual(`/readium-zip/${ZIP_ID}/images/cover.png`),
-    ]);
-    expect(manifest.status).toBe(200);
-    expect(image.status).toBe(200);
-    expect(cachePuts).toHaveLength(3);
   });
 
   it("refuses to serve an archive entry as a top-level document", async () => {
@@ -185,7 +215,8 @@ describe("service worker fetch handling", () => {
   });
 
   it("keeps the app's deployment path when caching and serving entries", async () => {
-    const response = await fetchVirtual(`/reader/readium-zip/${ZIP_ID}/images/cover.png`);
+    await unpackZip("deep", zipBytes, "t", "https://app.example/reader/readium-zip/deep/");
+    const response = await fetchVirtual("/reader/readium-zip/deep/images/cover.png");
     expect(response.status).toBe(200);
     expect(response.headers.get("Content-Type")).toBe("image/png");
   });
@@ -195,34 +226,31 @@ describe("service worker fetch handling", () => {
     expect(response.status).toBe(599); // our "not-handled" sentinel
   });
 
-  it("drops the cache and bytes on revoke-zip, then 404s", async () => {
-    // First fetch unpacks and caches the zip.
-    expect((await fetchVirtual(`/readium-zip/${ZIP_ID}/manifest.json`)).status).toBe(200);
-    expect(cachesStore.has(`readium-zip/${ZIP_ID}`)).toBe(true);
-    listeners.get("message")!({ data: { type: "revoke-zip", id: ZIP_ID } });
-    await new Promise((resolve) => setTimeout(resolve, 20)); // let the IDB delete settle
-    expect(cachesStore.has(`readium-zip/${ZIP_ID}`)).toBe(false);
-    expect((await fetchVirtual(`/readium-zip/${ZIP_ID}/manifest.json`)).status).toBe(404);
+  it("omits Content-Length on 206 and 416 answers", async () => {
+    // A stored length would contradict the sliced body.
+    const stored = cachesStore.get(zipCacheName(ZIP_ID))!;
+    const key = `GET https://app.example/readium-zip/${ZIP_ID}/track.mp3`;
+    stored.set(key, new Response(track, { headers: { "Content-Type": "audio/mpeg", "Content-Length": "100" } }));
+    const partial = await fetchVirtual(`/readium-zip/${ZIP_ID}/track.mp3`, { range: "bytes=0-3" });
+    expect(partial.status).toBe(206);
+    expect(partial.headers.get("Content-Length")).toBeNull();
+    const unsatisfiable = await fetchVirtual(`/readium-zip/${ZIP_ID}/track.mp3`, { range: "bytes=500-" });
+    expect(unsatisfiable.status).toBe(416);
+    expect(unsatisfiable.headers.get("Content-Length")).toBeNull();
   });
 
-  it("caps unpacked caches at three, oldest first, when populating a fourth", async () => {
-    const now = Date.now();
-    for (const [id, ageMs] of [["a", 4000], ["b", 3000], ["c", 2000]] as [string, number][]) {
-      idbData.set(id, { bytes: zipBytes, ts: now - ageMs });
-      await caches.open(zipCacheName(id));
-    }
-    idbData.set("d", { bytes: zipBytes, ts: now });
-    expect((await fetchVirtual("/readium-zip/d/manifest.json")).status).toBe(200);
-    expect(cachesStore.has(zipCacheName("a"))).toBe(false);
-    expect(cachesStore.has(zipCacheName("b"))).toBe(true);
-    expect(cachesStore.has(zipCacheName("c"))).toBe(true);
-    expect(cachesStore.has(zipCacheName("d"))).toBe(true);
-  });
-
-  it("drops a cache whose IndexedDB bytes are gone", async () => {
-    await caches.open(zipCacheName("orphan"));
-    idbData.set(ZIP_ID, { bytes: zipBytes, ts: Date.now() });
-    expect((await fetchVirtual(`/readium-zip/${ZIP_ID}/manifest.json`)).status).toBe(200);
-    expect(cachesStore.has(zipCacheName("orphan"))).toBe(false);
+  it("serves leading-slash entries under the virtual root and stores nothing outside it", async () => {
+    const hostile = zipSync({
+      "manifest.json": strToU8('{"metadata":{"title":"t"}}'),
+      "/abs.png": new Uint8Array([1]),
+      "a/../../evil.png": new Uint8Array([2]),
+    });
+    expect(await unpackZip("evil", hostile)).toEqual({ ok: true });
+    expect((await fetchVirtual("/readium-zip/evil/abs.png")).status).toBe(200);
+    expect(cachePuts.filter((url) => url.includes("/readium-zip/evil/"))).toHaveLength(2);
+    const outside = cachePuts.filter((url) => !url.startsWith("https://app.example/readium-zip/"));
+    expect(outside).toEqual([]);
+    expect([...cachesStore.keys()].filter((name) => name.includes("evil"))).toEqual([zipCacheName("evil")]);
+    expect((await fetchVirtual("/readium-zip/evil/evil.png")).status).toBe(404);
   });
 });

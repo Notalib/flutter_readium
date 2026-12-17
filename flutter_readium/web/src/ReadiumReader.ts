@@ -56,7 +56,7 @@ import { navIframeWindows } from "./decorations/decorationFrameUtils";
 import { injectMOBreakCSSIntoWindow, setHelperAssetUrls, setMarginDecorationSpaceInWindow } from "./utils/iframeInjection";
 import { FontFamilyDeclaration, injectFontFacesIntoWindow, parseFontFamilyDeclarations } from "./fonts/FontFamilyDeclarations";
 // Zipped publications served through the service worker
-import { registerZip, revokeZip, zipIdFromVirtualUrl } from "./utils/zipStore";
+import { registerZip, releaseZip, zipIdFromVirtualUrl } from "./utils/zipStore";
 // Errors
 import { ReadiumWebError, ReadiumWebErrorCode, ResourceReadErrorReason } from "./errors/ReadiumWebError";
 
@@ -292,9 +292,11 @@ class _ReadiumReader {
       const { publication, manifestJson } = await this._pubManager.fetch(publicationURL);
       if (generation !== this._openGeneration) {
         log.info("loadAsCurrentPublication: a close or later open ran during the fetch; not installing", publicationURL);
-        // Bytes deliberately kept: a later reopen of this URL may still need them.
         return manifestJson;
       }
+      // The caller of a superseded open releases its own archive; only a replaced current one is released here.
+      const previousId = this._publicationURL ? zipIdFromVirtualUrl(this._publicationURL) : undefined;
+      if (previousId && previousId !== zipIdFromVirtualUrl(publicationURL)) void releaseZip(previousId);
       this._publication = publication;
       this._publicationURL = publicationURL;
       this._detectAudioCapabilities(publication);
@@ -313,7 +315,8 @@ class _ReadiumReader {
    * .audiobook, .divina, or a plain image-only CBZ (a DiViNa manifest is
    * synthesized for it). The bytes are served through the plugin's service
    * worker at a virtual URL, so the rest of the pipeline treats it like any
-   * served publication.
+   * served publication. The archive is deleted when the publication closes or
+   * another one replaces it.
    */
   public async openPublicationFromBytes(bytes: Uint8Array, fileName: string): Promise<string> {
     log.info("openPublicationFromBytes", fileName);
@@ -321,16 +324,22 @@ class _ReadiumReader {
     // open that lands during it wins, instead of this older book installing later.
     const generation = ++this._openGeneration;
     const virtualURL = await registerZip(bytes, fileName.replace(/\.[^.]*$/, ""));
+    const id = zipIdFromVirtualUrl(virtualURL);
+    const superseded = () => new Error("openPublicationFromBytes was superseded by a newer open or close");
     if (generation !== this._openGeneration) {
-      const id = zipIdFromVirtualUrl(virtualURL);
-      if (id) void revokeZip(id);
-      throw new Error("openPublicationFromBytes was superseded by a newer open or close");
+      if (id) void releaseZip(id);
+      throw superseded();
     }
     try {
-      return await this.loadAsCurrentPublication(virtualURL);
+      // Open by manifest URL so `_publicationURL` equals the manifest's self link and
+      // a later open of that link takes the already-current path.
+      const manifestURL = new URL("manifest.json", virtualURL).href;
+      const manifestJson = await this.loadAsCurrentPublication(manifestURL);
+      // Not installed, so the archive is released below: its manifest would point at dead URLs.
+      if (this._publicationURL !== manifestURL) throw superseded();
+      return manifestJson;
     } catch (err) {
-      const id = zipIdFromVirtualUrl(virtualURL);
-      if (id) void revokeZip(id);
+      if (id) void releaseZip(id);
       throw err;
     }
   }
@@ -890,10 +899,11 @@ class _ReadiumReader {
   public closePublication(error?: any) {
     // Only a real close forgets the publication: the reader view's own teardown keeps it.
     this._openGeneration++;
+    const zipId = this._publicationURL ? zipIdFromVirtualUrl(this._publicationURL) : undefined;
     this._publication = undefined;
     this._publicationURL = undefined;
-    // Byte-backed archives survive a close on purpose: apps keep the virtual
-    // URL as a book reference and reopen it. Abandoned ones expire via the sweep.
+    // The archive's bytes live only as long as its publication: its virtual URL cannot be reopened.
+    if (zipId) void releaseZip(zipId);
     this._close(error, false);
   }
 

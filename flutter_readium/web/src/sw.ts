@@ -1,26 +1,25 @@
 /**
  * Service worker entry, built separately to lib/helpers/readiumZipServiceWorker.js.
  *
- * Serves `<base>/readium-zip/<id>/<href>` from zip bytes the page stored in
- * IndexedDB (`zipStore.ts`), so picked .webpub/.audiobook/.divina/.cbz archives
- * load through the same URL-based machinery as served directories.
+ * Serves `<base>/readium-zip/<id>/<href>` for picked .webpub/.audiobook/.divina/.cbz
+ * archives. The page sends the zip bytes in an `unpack-zip` message (`zipStore.ts`);
+ * the worker unpacks them into Cache Storage and replies before the open resolves.
+ * The page deletes the cache again when the publication closes.
  *
- * Unpacked entries live in Cache Storage (disk-backed, survives worker eviction);
- * IndexedDB stays the source of truth, so an evicted cache just re-unpacks on the
- * next fetch. The Cache API hands back the stored 200 unchanged for a Range
- * request (checked in Chrome: answering a range request with 200 is a network
- * error), so range slicing stays ours to do.
+ * The Cache API hands back the stored 200 unchanged for a Range request (checked in
+ * Chrome: answering a range request with 200 is a network error), so range slicing
+ * stays ours to do.
  */
 
 import {
+  UnpackZipRequest,
+  UnpackZipReply,
   ZipEntries,
   ZIP_PATH_SEGMENT,
   unzipEntries,
   findEntryName,
   encodeEntryName,
   contentTypeFor,
-  getZipRecord,
-  deleteZipBytes,
   parseRange,
   zipCacheName,
 } from "./utils/zipVirtual";
@@ -34,7 +33,10 @@ interface ZipServiceWorkerScope {
     type: "install" | "activate",
     listener: (evt: { waitUntil(f: Promise<void> | null): void }) => void
   ): void;
-  addEventListener(type: "message", listener: (evt: { data: unknown }) => void): void;
+  addEventListener(
+    type: "message",
+    listener: (evt: { data: unknown; ports: readonly MessagePort[]; waitUntil(f: Promise<unknown>): void }) => void
+  ): void;
   addEventListener(
     type: "fetch",
     listener: (evt: { request: Request; respondWith(r: Promise<Response>): void }) => void
@@ -52,21 +54,43 @@ scope.addEventListener("activate", (evt) => {
 });
 
 scope.addEventListener("message", (evt) => {
-  const { type, id } = (evt.data ?? {}) as { type?: string; id?: string };
-  if (type === "revoke-zip" && id) {
-    void caches.delete(zipCacheName(id));
-    // The page already deletes from IndexedDB; do it too for page-less revokes.
-    deleteZipBytes(id).catch(() => {});
-  }
+  const request = evt.data as Partial<UnpackZipRequest> | undefined;
+  const port = evt.ports[0];
+  if (request?.type !== "unpack-zip" || !port) return;
+  // waitUntil keeps the worker alive through a long unpack.
+  evt.waitUntil(unpack(request as UnpackZipRequest).then((reply) => port.postMessage(reply)));
 });
+
+async function unpack({ id, base, bytes, title }: UnpackZipRequest): Promise<UnpackZipReply> {
+  let entries: ZipEntries;
+  try {
+    entries = unzipEntries(bytes, title);
+  } catch (err) {
+    return { ok: false, code: "FormatNotSupported", message: err instanceof Error ? err.message : String(err) };
+  }
+  try {
+    const cache = await caches.open(zipCacheName(id));
+    await Promise.all(
+      [...entries].map(([entryName, data]) =>
+        cache.put(
+          new URL(encodeEntryName(entryName), base),
+          new Response(data as BlobPart, {
+            headers: { "Content-Type": contentTypeFor(entryName), "Accept-Ranges": "bytes" },
+          })
+        )
+      )
+    );
+  } catch (err) {
+    await caches.delete(zipCacheName(id)).catch(() => false); // Never leave a half-filled archive behind.
+    return { ok: false, code: "Unavailable", message: `Not enough browser storage to unpack this publication: ${err}` };
+  }
+  return { ok: true };
+}
 
 const PATH_RE = new RegExp(`/${ZIP_PATH_SEGMENT}/([^/]+)/(.*)`);
 
 // A HEAD request does not match a stored GET without ignoreMethod (checked in Chrome).
 const CACHE_MATCH = { ignoreSearch: true, ignoreMethod: true } as const;
-
-/** Unpacked archives to keep on disk; older ones re-unpack from IndexedDB if reopened. */
-const ZIP_CACHE_MAX = 3;
 
 scope.addEventListener("fetch", (evt) => {
   const request = evt.request;
@@ -88,37 +112,19 @@ scope.addEventListener("fetch", (evt) => {
 });
 
 async function serve(id: string, request: Request): Promise<Response> {
-  const base = virtualBase(id, request.url);
+  // has() first: open() would create an empty cache for an unknown id.
+  if (!(await caches.has(zipCacheName(id)))) return notFound(`unknown publication id: ${id}`);
   const cache = await caches.open(zipCacheName(id));
   const hit = await cache.match(request, CACHE_MATCH);
   if (hit) return respond(request, hit);
 
-  // Concurrent first requests (a manifest plus its resources) share one unpack.
-  let inflight = populating.get(id);
-  if (!inflight) {
-    inflight = populate(id, cache, base);
-    populating.set(id, inflight);
-    void inflight.catch(() => {}).then(() => populating.delete(id));
-  }
-  let entries: ZipEntries;
-  try {
-    const filled = await inflight;
-    if (!filled) {
-      await caches.delete(zipCacheName(id)); // serve() opened this cache to look in it; nothing to keep.
-      return notFound(`unknown publication id: ${id}`);
-    }
-    entries = filled;
-  } catch (err) {
-    await caches.delete(zipCacheName(id)); // A bad archive must not occupy a cache slot.
-    return new Response(String(err), { status: 415 });
-  }
-  await sweepZipCaches(id).catch(() => {});
-  const refilled = await cache.match(request, CACHE_MATCH);
-  if (refilled) return respond(request, refilled);
   // Hrefs that don't match their entry byte-for-byte (case, %2E, a stray %):
   // resolve like a direct lookup and bounce the browser to the canonical URL.
-  const href = decodeHref(new URL(request.url).pathname.slice(base.pathname.length));
-  const entryName = findEntryName(entries, href);
+  const base = virtualBase(id, request.url);
+  const hrefBelowBase = (url: string) => decodeHref(new URL(url).pathname.slice(base.pathname.length));
+  const names = (await cache.keys()).map((key) => hrefBelowBase(key.url));
+  const href = hrefBelowBase(request.url);
+  const entryName = findEntryName(names, href);
   if (entryName) return Response.redirect(new URL(encodeEntryName(entryName), base).href, 302);
   return notFound(`no zip entry for: ${href}`);
 }
@@ -131,52 +137,6 @@ function virtualBase(id: string, requestUrl: string): URL {
   return new URL(url.origin + url.pathname.slice(0, url.pathname.indexOf(marker) + marker.length));
 }
 
-/** Unpacks an archive into the cache once; resolves null when its bytes are gone. */
-const populating = new Map<string, Promise<ZipEntries | null>>();
-
-function populate(id: string, cache: Cache, base: URL): Promise<ZipEntries | null> {
-  return (async () => {
-    const record = await getZipRecord(id);
-    if (!record) return null;
-    const entries = unzipEntries(record.bytes, record.title);
-    await Promise.all(
-      [...entries].map(([entryName, data]) =>
-        cache.put(
-          new URL(encodeEntryName(entryName), base),
-          new Response(data as BlobPart, {
-            headers: { "Content-Type": contentTypeFor(entryName), "Accept-Ranges": "bytes" },
-          })
-        )
-      )
-    );
-    return entries;
-  })();
-}
-
-/**
- * Zip caches are disposable copies of IndexedDB records: drop caches whose bytes
- * are gone, then keep only the newest ZIP_CACHE_MAX by record ts. Deleting one
- * costs a re-unpack on the next fetch, never data. This runs where caches are
- * created, so the cap holds even when a page reopens long-forgotten shelf URLs.
- */
-async function sweepZipCaches(protectId: string): Promise<void> {
-  const alive: { id: string; ts: number }[] = [];
-  const cacheNames = (await caches.keys()).filter((cacheName) => cacheName.startsWith(`${ZIP_PATH_SEGMENT}/`));
-  for (const cacheName of cacheNames) {
-    const id = cacheName.slice(ZIP_PATH_SEGMENT.length + 1);
-    const record = await getZipRecord(id);
-    if (record) alive.push({ id, ts: record.ts });
-    else await caches.delete(cacheName);
-  }
-  alive.sort((a, b) => b.ts - a.ts);
-  let remaining = alive.length;
-  for (const stale of [...alive].reverse()) {
-    if (remaining <= ZIP_CACHE_MAX) break;
-    if (stale.id === protectId || populating.has(stale.id)) continue;
-    if (await caches.delete(zipCacheName(stale.id))) remaining--;
-  }
-}
-
 /** HEAD gets headers without a body; Range gets a slice of the cached entry. */
 async function respond(request: Request, cached: Response): Promise<Response> {
   if (request.method === "HEAD") return new Response(null, { status: cached.status, headers: cached.headers });
@@ -187,10 +147,12 @@ async function respond(request: Request, cached: Response): Promise<Response> {
   const headers = new Headers(cached.headers);
   if (parsed === "unsatisfiable") {
     headers.set("Content-Range", `bytes */${blob.size}`);
+    headers.delete("Content-Length");
     return new Response(null, { status: 416, headers });
   }
   if (!parsed) return new Response(blob, { status: cached.status, headers });
   headers.set("Content-Range", `bytes ${parsed[0]}-${parsed[1]}/${blob.size}`);
+  headers.delete("Content-Length");
   return new Response(blob.slice(parsed[0], parsed[1] + 1), { status: 206, headers });
 }
 

@@ -125,6 +125,10 @@ abstract class FlutterReadiumPlatform extends PlatformInterface {
   /// Opens a publication from the bytes of a packaged archive (.webpub, .audiobook,
   /// .divina, .cbz). [fileName] supplies the display title for archives without a manifest.
   ///
+  /// The archive is unpacked into browser storage and deleted when the publication is
+  /// closed or another one is opened, so the returned publication's URL cannot be
+  /// reopened after that: call this method again.
+  ///
   /// Web-only: native platforms open these archives from a URL, so callers with
   /// bytes there should write them to a file and use [openPublication].
   Future<Publication> openPublicationFromBytes(Uint8List bytes, String fileName) => throw UnimplementedError(

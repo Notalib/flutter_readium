@@ -198,7 +198,21 @@ This copies `readiumReader.js` — and `readiumZipServiceWorker.js`, needed to o
 
 ### Zipped publications (optional)
 
-To open `.webpub`/`.audiobook`/`.divina`/`.cbz` archives picked as local files (`openPublicationFromBytes`), the plugin registers `readiumZipServiceWorker.js` as a service worker that serves the archive contents over HTTP. It must be served from the app's base directory (where `index.html` lives) on a secure origin (HTTPS or localhost) — a service worker cannot control pages above its own directory, so if you copied the bundles to a custom directory, this file must also be reachable from the base. The worker controls the whole origin, so an app that ships its own service worker gets a clear error instead of having it replaced — such apps must either serve the plugin's handler from their own worker or skip this feature. Apps that never open picked archives can ignore it.
+To open `.webpub`/`.audiobook`/`.divina`/`.cbz` archives picked as local files (`openPublicationFromBytes`), the plugin registers `readiumZipServiceWorker.js` as a service worker that unpacks the archive and serves its contents over HTTP. It must be served from the app's base directory (where `index.html` lives) on a secure origin (HTTPS or localhost) — a service worker cannot control pages above its own directory, so if you copied the bundles to a custom directory, this file must also be reachable from the base. Apps that never open picked archives can ignore all of this.
+
+**Flutter's bootstrap.** By default `flutter build web` makes Flutter's loader register its own, deprecated `flutter_service_worker.js` whenever any service worker is already registered. That removes the plugin's worker on the next page load and reloads the page. Apps that use this feature must add a `web/flutter_bootstrap.js` with exactly this content, so Flutter loads without its service worker:
+
+```js
+{{flutter_js}}
+{{flutter_build_config}}
+_flutter.loader.load();
+```
+
+An app that ships a service worker of its own gets an `unavailable` error instead of having it replaced — such apps must either serve the plugin's handler from their own worker or skip this feature.
+
+**Lifetime.** The archive is unpacked into Cache Storage and deleted when the publication is closed or another one is opened; its virtual URL cannot be reopened after that, so call `openPublicationFromBytes` again. If the tab is closed while a book is open, the copy is removed the next time a zipped publication is opened, once it is 7 days old.
+
+**Size.** The whole archive is held in memory while it is unpacked, so archives of several hundred MB can fail on memory-constrained devices. Serve those from a URL instead.
 
 Archive content is served on your origin, so HTML or SVG entries in an opened archive can run scripts there like any served web publication — only open archives from sources the user trusts.
 

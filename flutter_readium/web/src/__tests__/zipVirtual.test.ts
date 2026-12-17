@@ -8,6 +8,8 @@ import {
   encodeEntryName,
   contentTypeFor,
   parseRange,
+  newZipId,
+  zipCreatedAt,
 } from "../utils/zipVirtual";
 
 describe("unzipEntries", () => {
@@ -81,6 +83,58 @@ describe("unzipEntries", () => {
   });
 });
 
+describe("unzipEntries path safety", () => {
+  it("strips leading slashes so entries stay under the virtual root", () => {
+    const bytes = zipSync({ "manifest.json": strToU8("{}"), "/abs.png": strToU8("img"), "//twice.png": strToU8("img") });
+    expect([...unzipEntries(bytes).keys()].sort()).toEqual(["abs.png", "manifest.json", "twice.png"]);
+  });
+
+  it("skips entries with a `..` segment", () => {
+    const bytes = zipSync({
+      "manifest.json": strToU8("{}"),
+      "a/../../evil.png": strToU8("img"),
+      "../up.png": strToU8("img"),
+      "ok..name.png": strToU8("img"),
+    });
+    expect([...unzipEntries(bytes).keys()].sort()).toEqual(["manifest.json", "ok..name.png"]);
+  });
+
+  it("drops a folder entry stored without a trailing slash", () => {
+    const bytes = zipSync({
+      "manifest.json": strToU8("{}"),
+      images: new Uint8Array(0),
+      "images/cover.jpg": strToU8("img"),
+      empty: new Uint8Array(0),
+    });
+    // A genuinely empty file with no children stays.
+    expect([...unzipEntries(bytes).keys()].sort()).toEqual(["empty", "images/cover.jpg", "manifest.json"]);
+  });
+
+  it("throws when there is neither a manifest nor images to build one from", () => {
+    expect(() => unzipEntries(zipSync({ "readme.txt": strToU8("hi") }))).toThrow(
+      "Zip archive has no manifest.json and no images to build one from"
+    );
+  });
+});
+
+describe("zip ids", () => {
+  it("round-trips the creation time", () => {
+    const before = Date.now();
+    const id = newZipId();
+    const createdAt = zipCreatedAt(id);
+    expect(createdAt).toBeGreaterThanOrEqual(before);
+    expect(createdAt).toBeLessThanOrEqual(Date.now());
+  });
+
+  it("gives distinct ids", () => {
+    expect(newZipId()).not.toBe(newZipId());
+  });
+
+  it.each(["", "!!-abc", "UPPER-1", "-abc", "plainword"])("returns NaN for malformed id %j", (id) => {
+    expect(zipCreatedAt(id)).toBeNaN();
+  });
+});
+
 describe("normalizeHref", () => {
   it.each([
     ["./chapter 1.xhtml", "chapter 1.xhtml"],
@@ -94,10 +148,7 @@ describe("normalizeHref", () => {
 });
 
 describe("findEntryName", () => {
-  const entries = new Map<string, Uint8Array>([
-    ["manifest.json", strToU8("{}")],
-    ["OEBPS/Chapter One.xhtml", strToU8("x")],
-  ]);
+  const entries = ["manifest.json", "OEBPS/Chapter One.xhtml"];
 
   it("finds exact hrefs", () => {
     expect(findEntryName(entries, "manifest.json")).toBe("manifest.json");

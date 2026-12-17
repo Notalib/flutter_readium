@@ -1,14 +1,15 @@
 /**
- * Page-side half of the zip virtual origin: stores picked archive bytes in
- * IndexedDB and hands out the URL the service worker (`sw.ts`) serves them from.
+ * Page-side half of the zip virtual origin: asks the service worker (`sw.ts`) to
+ * unpack a picked archive into Cache Storage and returns the URL it serves it from.
  */
 
 import { ReadiumWebError, ReadiumWebErrorCode } from "../errors/ReadiumWebError";
 import { createLogger } from "./ReadiumPluginLogger";
 import {
-  putZipBytes,
-  deleteZipBytes,
-  sweepOldZips,
+  UnpackZipRequest,
+  UnpackZipReply,
+  newZipId,
+  zipCreatedAt,
   zipCacheName,
   ZIP_PATH_SEGMENT,
   SW_FILE_NAME,
@@ -18,6 +19,14 @@ const log = createLogger("ZipStore");
 
 /** Registered once; kept so repeat opens don't re-register. */
 let _swReady: Promise<void> | undefined;
+
+const FLUTTER_SW_FILE_NAME = "flutter_service_worker.js";
+
+/** How long to wait for the registered worker to take control of the page. */
+const CONTROLLER_TIMEOUT_MS = 10_000;
+
+/** Archives older than this are assumed abandoned by a closed tab. */
+const ORPHAN_ZIP_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Registers the service worker that serves zip publications. The consumer
@@ -41,23 +50,30 @@ async function ensureServiceWorker(): Promise<void> {
       const existingScript = existing
         ? (existing.active?.scriptURL ?? existing.installing?.scriptURL ?? existing.waiting?.scriptURL)
         : undefined;
-      if (existingScript && !existingScript.endsWith(`/${SW_FILE_NAME}`)) {
-        throw new ReadiumWebError(
-          `Cannot start zip serving: the app already controls this page with the service worker at ${existingScript}. ` +
-            `Serve the plugin's readium-zip handler from your own worker, or unregister it, to use openPublicationFromBytes.`,
-          ReadiumWebErrorCode.unavailable
-        );
+      if (existingScript) {
+        const existingPath = new URL(existingScript).pathname;
+        if (existingPath.endsWith(`/${FLUTTER_SW_FILE_NAME}`)) {
+          throw new ReadiumWebError(
+            `Cannot start zip serving: Flutter's own service worker (${existingScript}) is registered on this origin. ` +
+              `Apps that open zipped publications must load Flutter without it: add a web/flutter_bootstrap.js that calls ` +
+              `_flutter.loader.load() without serviceWorkerSettings (see docs/getting-started/installation.md).`,
+            ReadiumWebErrorCode.unavailable
+          );
+        }
+        if (!existingPath.endsWith(`/${SW_FILE_NAME}`)) {
+          throw new ReadiumWebError(
+            `Cannot start zip serving: the app already controls this page with the service worker at ${existingScript}. ` +
+              `Serve the plugin's readium-zip handler from your own worker, or unregister it, to use openPublicationFromBytes.`,
+            ReadiumWebErrorCode.unavailable
+          );
+        }
       }
       await navigator.serviceWorker.register(scriptUrl);
       // Active is not enough: after clients.claim() the page becomes
       // controlled asynchronously, and a fetch fired right after `ready`
       // still goes to the network. Wait for the controller to appear.
       await navigator.serviceWorker.ready;
-      if (!navigator.serviceWorker.controller) {
-        await new Promise<void>((resolve) => {
-          navigator.serviceWorker.addEventListener("controllerchange", () => resolve(), { once: true });
-        });
-      }
+      if (!navigator.serviceWorker.controller) await waitForController();
     })().catch((err) => {
       _swReady = undefined;
       if (err instanceof ReadiumWebError) throw err;
@@ -71,23 +87,60 @@ async function ensureServiceWorker(): Promise<void> {
   await _swReady;
 }
 
+function waitForController(): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const onChange = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      navigator.serviceWorker.removeEventListener("controllerchange", onChange);
+      reject(
+        new ReadiumWebError(
+          "Cannot start zip serving: the zip service worker did not take control of the page",
+          ReadiumWebErrorCode.unavailable
+        )
+      );
+    }, CONTROLLER_TIMEOUT_MS);
+    navigator.serviceWorker.addEventListener("controllerchange", onChange, { once: true });
+  });
+}
+
 /**
- * Stores archive bytes and returns the virtual base URL the service worker
- * serves them at. The worker is confirmed first, so a failed registration
- * leaves no orphan archive behind.
+ * Has the service worker unpack the archive and returns the virtual base URL it
+ * is served at. The worker is confirmed first, so a failed registration leaves
+ * nothing behind.
  */
 export async function registerZip(bytes: Uint8Array, title?: string): Promise<string> {
   await ensureServiceWorker();
-  // Reclaim abandoned archives before writing, so a full IndexedDB quota does
-  // not block new picks. Best-effort: a failed sweep must not fail the open.
-  await sweepOldZips(ORPHAN_ZIP_MAX_AGE_MS).catch((err) => log.warn("zip sweep failed", err));
-  const id = crypto.randomUUID();
-  await putZipBytes(id, bytes, title);
-  return new URL(`${ZIP_PATH_SEGMENT}/${id}/`, document.baseURI).href;
+  // Best-effort: a failed sweep must not fail the open.
+  await sweepOrphanZips().catch((err) => log.warn("zip sweep failed", err));
+  const id = newZipId();
+  const base = new URL(`${ZIP_PATH_SEGMENT}/${id}/`, document.baseURI).href;
+  const controller = navigator.serviceWorker.controller;
+  if (!controller) {
+    throw new ReadiumWebError("Cannot start zip serving: no service worker controls the page", ReadiumWebErrorCode.unavailable);
+  }
+  const reply = await new Promise<UnpackZipReply>((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = (evt) => resolve(evt.data as UnpackZipReply);
+    const request: UnpackZipRequest = { type: "unpack-zip", id, base, bytes, title };
+    // Only the port is transferred: transferring the buffer would detach the caller's bytes.
+    controller.postMessage(request, [channel.port2]);
+  });
+  if (!reply.ok) throw new ReadiumWebError(reply.message, reply.code);
+  return base;
 }
 
-/** Archives untouched for this long are assumed abandoned by a closed tab. */
-const ORPHAN_ZIP_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+/** A tab closed while a book is open never runs the close, so its archive is left behind. */
+export async function sweepOrphanZips(): Promise<void> {
+  const cutoff = Date.now() - ORPHAN_ZIP_MAX_AGE_MS;
+  for (const cacheName of await caches.keys()) {
+    if (!cacheName.startsWith(`${ZIP_PATH_SEGMENT}/`)) continue;
+    const createdAt = zipCreatedAt(cacheName.slice(ZIP_PATH_SEGMENT.length + 1));
+    if (Number.isNaN(createdAt) || createdAt < cutoff) await caches.delete(cacheName);
+  }
+}
 
 /** Extracts the zip id from a virtual base URL, or undefined for served URLs. */
 export function zipIdFromVirtualUrl(url: string): string | undefined {
@@ -95,13 +148,11 @@ export function zipIdFromVirtualUrl(url: string): string | undefined {
   return match ? match[1] : undefined;
 }
 
-/** Drops the archive's bytes and its unpacked cache, and tells the service worker to do the same. */
-export async function revokeZip(id: string): Promise<void> {
+/** Deletes the archive's unpacked cache. Never throws: a leftover is swept later. */
+export async function releaseZip(id: string): Promise<void> {
   try {
-    await deleteZipBytes(id);
     await caches.delete(zipCacheName(id));
-    navigator.serviceWorker?.controller?.postMessage({ type: "revoke-zip", id });
   } catch (err) {
-    log.warn("Failed to revoke zip", id, err);
+    log.warn("Failed to release zip", id, err);
   }
 }

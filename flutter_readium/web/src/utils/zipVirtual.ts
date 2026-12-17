@@ -2,8 +2,8 @@
  * Virtual-origin plumbing for zipped publications, shared by the page bundle
  * (`zipStore.ts`) and the service worker (`sw.ts`).
  *
- * A picked zip is stored in IndexedDB under an opaque id; the service worker
- * then serves it as `<base>/readium-zip/<id>/…` so the unmodified Readium
+ * A picked zip is unpacked by the service worker into Cache Storage under an
+ * opaque id and served as `<base>/readium-zip/<id>/…`, so the unmodified Readium
  * HttpFetcher, blob-frame `<base href>` and CSP all work as for a served
  * directory.
  */
@@ -26,6 +26,24 @@ export function zipCacheName(id: string): string {
 /** File name the service worker is served under, next to readiumReader.js. */
 export const SW_FILE_NAME = "readiumZipServiceWorker.js";
 
+/** Archive id: creation time first (so orphans can be aged out), then a random part. */
+export function newZipId(): string {
+  return `${Date.now().toString(36)}-${crypto.randomUUID()}`;
+}
+
+/** Epoch ms an id was created at, or NaN when it is not one of ours. */
+export function zipCreatedAt(id: string): number {
+  const match = id.match(/^([0-9a-z]+)-/);
+  return match ? parseInt(match[1], 36) : NaN;
+}
+
+/** Page → worker: unpack `bytes` into the archive's cache. `base` is the absolute virtual
+ * base URL, ending in `/readium-zip/<id>/`. */
+export type UnpackZipRequest = { type: "unpack-zip"; id: string; base: string; bytes: Uint8Array; title?: string };
+
+/** Worker → page, over the request's MessagePort. */
+export type UnpackZipReply = { ok: true } | { ok: false; code: string; message: string };
+
 export type ZipEntries = Map<string, Uint8Array>;
 
 /** Unpacks a zip into entry-name → bytes, dropping directories and any single wrapping folder.
@@ -34,11 +52,19 @@ export type ZipEntries = Map<string, Uint8Array>;
 export function unzipEntries(bytes: Uint8Array, title?: string): ZipEntries {
   let raw: Record<string, Uint8Array>;
   try {
-    raw = unzipSync(bytes, { filter: (file) => !file.name.endsWith("/") && !isArchiveCruft(file.name) });
+    raw = unzipSync(bytes, {
+      filter: (file) => !file.name.endsWith("/") && !isArchiveCruft(file.name) && !file.name.split("/").includes(".."),
+    });
   } catch (err) {
     throw new Error(`Not a valid zip archive: ${err instanceof Error ? err.message : err}`);
   }
-  const entries = new Map(Object.entries(raw));
+  // A leading "/" would resolve outside the archive's virtual root under `new URL(name, base)`.
+  const entries = new Map<string, Uint8Array>();
+  for (const [rawName, data] of Object.entries(raw)) {
+    const entryName = rawName.replace(/^\/+/, "");
+    if (entryName) entries.set(entryName, data);
+  }
+  dropSlashlessFolders(entries);
   if (entries.size === 0) throw new Error("Zip archive is empty");
   const stripped = stripCommonRoot(entries);
   if (![...stripped.keys()].some((n) => normalizeHref(n).toLowerCase() === "manifest.json")) {
@@ -49,8 +75,20 @@ export function unzipEntries(bytes: Uint8Array, title?: string): ZipEntries {
       throw new Error("Opening EPUBs from bytes is not supported yet; open them from a URL instead");
     }
     synthesizeImageManifest(stripped, title);
+    if (!stripped.has("manifest.json")) {
+      throw new Error("Zip archive has no manifest.json and no images to build one from");
+    }
   }
   return stripped;
+}
+
+/** Some tools store a folder as an empty entry without the trailing slash; it would collide with the folder path. */
+function dropSlashlessFolders(entries: ZipEntries): void {
+  for (const [entryName, data] of [...entries]) {
+    if (data.length > 0) continue;
+    const prefix = `${entryName}/`;
+    if ([...entries.keys()].some((other) => other.startsWith(prefix))) entries.delete(entryName);
+  }
 }
 
 /** macOS packaging cruft: AppleDouble resources, folder metadata. Left in, `._page.jpg`
@@ -117,12 +155,13 @@ export function normalizeHref(href: string): string {
 /** Finds the zip entry name for a manifest href: exact, then normalized, then case-insensitive.
  * Only the href loses its query/fragment (EPUB selectors); entry names keep them,
  * or `page#1.png` and `page#2.png` would collide. */
-export function findEntryName(entries: ZipEntries, href: string): string | undefined {
-  if (entries.has(href)) return href;
+export function findEntryName(names: Iterable<string>, href: string): string | undefined {
+  const known = new Set(names);
+  if (known.has(href)) return href;
   const normalized = normalizeHref(href);
-  if (entries.has(normalized)) return normalized;
+  if (known.has(normalized)) return normalized;
   const lower = normalized.toLowerCase();
-  for (const entryName of entries.keys()) {
+  for (const entryName of known) {
     if (entryName.replace(/^(\.\/|\/)+/, "").toLowerCase() === lower) return entryName;
   }
   return undefined;
@@ -190,92 +229,4 @@ export function parseRange(range: string, size: number): [number, number] | "uns
   }
   if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= size) return "unsatisfiable";
   return [start, Math.min(end, size - 1)];
-}
-
-// --- IndexedDB store shared by the page and the service worker ---
-
-const DB_NAME = "flutter-readium-zip";
-const STORE_NAME = "zips";
-
-/** What one archive costs us in storage; used to expire abandoned picks. */
-export interface ZipRecord {
-  bytes: Uint8Array;
-  /** Display title for synthesized manifests (picked file name, extension stripped). */
-  title?: string;
-  /** Epoch ms of the store, for orphan expiry. */
-  ts: number;
-}
-
-export function openZipDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(STORE_NAME);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-async function withStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest): Promise<T> {
-  const db = await openZipDb();
-  try {
-    return await new Promise<T>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, mode);
-      const request = run(tx.objectStore(STORE_NAME));
-      let result: T;
-      request.onsuccess = () => {
-        result = request.result as T;
-      };
-      request.onerror = () => reject(request.error);
-      // Writes are only durable at tx.oncomplete; closing the db before that
-      // aborts the commit, so resolve here rather than at request.onsuccess.
-      tx.oncomplete = () => resolve(result);
-      tx.onabort = () => reject(tx.error);
-      tx.onerror = () => reject(tx.error);
-    });
-  } finally {
-    db.close();
-  }
-}
-
-export function putZipBytes(id: string, bytes: Uint8Array, title?: string): Promise<undefined> {
-  const record: ZipRecord = { bytes, title, ts: Date.now() };
-  return withStore("readwrite", (store) => store.put(record, id));
-}
-
-export function getZipRecord(id: string): Promise<ZipRecord | undefined> {
-  return withStore("readonly", (store) => store.get(id));
-}
-
-export async function deleteZipBytes(id: string): Promise<void> {
-  await withStore("readwrite", (store) => store.delete(id));
-}
-
-/**
- * Deletes archives older than `maxAgeMs`. Archives left by closed or refreshed
- * tabs would otherwise accumulate forever. An archive still open in another
- * tab survives as long as the worker holds its unpacked copy; past the age
- * limit and a worker eviction it 404s — acceptable for session-local books.
- */
-export async function sweepOldZips(maxAgeMs: number): Promise<void> {
-  const cutoff = Date.now() - maxAgeMs;
-  const db = await openZipDb();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, "readwrite");
-      const cursorRequest = tx.objectStore(STORE_NAME).openCursor();
-      cursorRequest.onsuccess = () => {
-        const cursor = cursorRequest.result;
-        if (!cursor) return;
-        const record = cursor.value as ZipRecord | undefined;
-        if (!record || typeof record.ts !== "number" || record.ts < cutoff) cursor.delete();
-        cursor.continue();
-      };
-      cursorRequest.onerror = () => reject(cursorRequest.error);
-      tx.oncomplete = () => resolve();
-      tx.onabort = () => reject(tx.error);
-      tx.onerror = () => reject(tx.error);
-    });
-  } finally {
-    db.close();
-  }
 }

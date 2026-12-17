@@ -1,19 +1,19 @@
 /**
- * Stubs for the browser globals `sw.ts` and `zipStore.ts` touch: `self`
- * (listener registration), IndexedDB (zip bytes) and Cache Storage (unpacked
- * entries). Import this BEFORE the module under test — import statements
- * execute in source order, so the globals are in place when it loads.
+ * Stubs for the browser globals `sw.ts` touches: `self` (listener registration)
+ * and Cache Storage (unpacked entries). Import this BEFORE the module under test —
+ * import statements execute in source order, so the globals are in place when it loads.
  */
 
 export const listeners = new Map<string, (evt: any) => void>();
 
-export const idbData = new Map<string, unknown>();
-
 /** Cache Storage stub: name → URL key → Response. */
 export const cachesStore = new Map<string, Map<string, Response>>();
 
-/** Every cache.put target, so tests can count how often an archive was unpacked. */
+/** Every cache.put target, so tests can count how many entries were unpacked. */
 export const cachePuts: string[] = [];
+
+/** While set, every cache.put rejects, like a full browser quota. */
+export const cacheFaults = { failPuts: false };
 
 class FakeCache {
   constructor(private readonly entries: Map<string, Response>) {}
@@ -39,9 +39,14 @@ class FakeCache {
   }
 
   async put(request: Request | string | URL, response: Response): Promise<void> {
+    if (cacheFaults.failPuts) throw new Error("QuotaExceededError");
     const url = this.urlOf(request);
     cachePuts.push(url.href);
     this.entries.set(`GET ${url.href}`, response.clone());
+  }
+
+  async keys(): Promise<{ url: string }[]> {
+    return [...this.entries.keys()].map((key) => ({ url: key.slice("GET ".length) }));
   }
 
   async delete(request: Request | string | URL): Promise<boolean> {
@@ -53,6 +58,9 @@ class FakeCache {
   async open(name: string): Promise<FakeCache> {
     return new FakeCache(cachesStore.get(name) ?? cachesStore.set(name, new Map()).get(name)!);
   },
+  async has(name: string): Promise<boolean> {
+    return cachesStore.has(name);
+  },
   async keys(): Promise<string[]> {
     return [...cachesStore.keys()];
   },
@@ -60,22 +68,6 @@ class FakeCache {
     return cachesStore.delete(name);
   },
 };
-
-function fakeIdbRequest<T>(result: T) {
-  const request: any = { result, onsuccess: null, onerror: null };
-  setTimeout(() => request.onsuccess?.(), 0);
-  return request;
-}
-
-function fakeTransaction() {
-  const tx: any = { oncomplete: null, onabort: null, onerror: null };
-  // Real IndexedDB fires oncomplete only after every request's onsuccess.
-  // Node rounds 0ms and 1ms timers to the same threshold and fires them in
-  // insertion order, so the delay must exceed the request stubs' 0ms by more
-  // than 1ms.
-  setTimeout(() => tx.oncomplete?.(), 5);
-  return tx;
-}
 
 (globalThis as any).self = {
   skipWaiting: () => Promise.resolve(),
@@ -87,55 +79,3 @@ function fakeTransaction() {
 
 // The stub hands back whole entries like Chrome's Cache API does; the worker's
 // own Range/206 slicing is what sw.test.ts asserts on top of it.
-
-(globalThis as any).indexedDB = {
-  open: () => {
-    const request: any = { onupgradeneeded: null, onsuccess: null, onerror: null };
-    setTimeout(() => {
-      request.result = {
-        objectStore: () => ({}),
-        transaction: () =>
-          Object.assign(fakeTransaction(), {
-            objectStore: () => ({
-              get: (id: string) => fakeIdbRequest(idbData.get(id)),
-              put: (value: unknown, id: string) => {
-                idbData.set(id, value);
-                return fakeIdbRequest(undefined);
-              },
-              delete: (id: string) => {
-                idbData.delete(id);
-                return fakeIdbRequest(undefined);
-              },
-              openCursor: () => {
-                const request: any = { result: null, onsuccess: null, onerror: null };
-                const keys = [...idbData.keys()];
-                let index = 0;
-                const advance = () => {
-                  if (index >= keys.length) {
-                    request.result = null;
-                  } else {
-                    const key = keys[index];
-                    request.result = {
-                      key,
-                      value: idbData.get(key),
-                      delete: () => idbData.delete(key),
-                      continue: () => {
-                        index += 1;
-                        advance();
-                      },
-                    };
-                  }
-                  request.onsuccess?.();
-                };
-                setTimeout(advance, 0);
-                return request;
-              },
-            }),
-          }),
-        close: () => {},
-      };
-      request.onsuccess?.();
-    }, 0);
-    return request;
-  },
-};

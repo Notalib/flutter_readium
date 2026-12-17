@@ -32,6 +32,8 @@ export const ReadiumWebErrorCode = {
   audioStreamNetworkError: "AudioStreamNetworkError",
   /** A capability this build needs is missing (e.g. no service worker for zipped publications). */
   unavailable: "Unavailable",
+  /** The bytes are not a publication format this build opens (not a zip, an EPUB, no manifest). */
+  formatNotSupported: "FormatNotSupported",
 } as const;
 
 /**

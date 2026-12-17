@@ -110,9 +110,11 @@ class FlutterReadium {
   /// display title for archives without a manifest.
   ///
   /// Web-only, and there it requires the plugin's service worker to be served by
-  /// the app; see docs/getting-started/installation.md. On iOS and Android these
-  /// archives are opened from a URL: write the bytes to a file and use
-  /// [openPublication] instead.
+  /// the app; see docs/getting-started/installation.md. The archive is unpacked into
+  /// browser storage and deleted when the publication is closed or another one is
+  /// opened, so the returned publication's URL cannot be reopened after that: call
+  /// this method again. On iOS and Android these archives are opened from a URL:
+  /// write the bytes to a file and use [openPublication] instead.
   Future<Publication> openPublicationFromBytes(Uint8List bytes, String fileName) async {
     try {
       return await _readiumCall(() => _platform.openPublicationFromBytes(bytes, fileName));
