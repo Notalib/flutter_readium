@@ -13,6 +13,7 @@ A Flutter plugin for reading EPUB, audiobook, and WebPub publications, wrapping 
 - [EPUB Reading](guides/epub-reading.md) — navigation, preferences, position tracking, external links
 - [Audiobook Playback](guides/audiobook-playback.md) — enable audio, playback controls, lock screen
 - [Text-to-Speech](guides/text-to-speech.md) — TTS voices, preferences, decorations
+- [Custom TTS Engine](guides/custom-tts-engine.md) — supply TTS audio from your own voice engine
 - [Preferences](guides/preferences.md) — EPUB display, audio, and TTS preferences, plus plugin-specific options
 - [Highlights & Annotations](guides/highlights-annotations.md) — apply and persist decorations
 - [Search](guides/search.md) — full-text search in an open publication

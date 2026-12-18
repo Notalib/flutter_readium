@@ -5,7 +5,14 @@ import { basePlugins, statsPlugins } from './rollup.shared.mjs';
 const isDev = process.env.BUILD === 'development';
 const isProd = process.env.BUILD === 'production';
 
-export default {
+const terserPlugin = () =>
+  isProd ? terser({
+    compress: {
+      pure_funcs: ['console.log'],
+    },
+  }) : null;
+
+const mainConfig = {
   input: 'web/src/index.ts',
   // @readium/speech imports i18next for a function the plugin never calls.
   // i18next does not declare itself side-effect free, so without this its
@@ -32,11 +39,27 @@ export default {
     // The webview loads only readiumReader.js, so CSS must not be extracted to a
     // separate file.
     postcss({ inject: true, minimize: !isDev }),
-    isProd ? terser({
-      compress: {
-        pure_funcs: ['console.log'],
-      },
-    }) : null,
+    terserPlugin(),
     ...statsPlugins('build', 'rollup-stats'),
   ],
 };
+
+// The zip-serving service worker, shipped next to readiumReader.js. Plain IIFE:
+// service workers cannot import modules from the main bundle.
+const swConfig = {
+  input: 'web/src/sw.ts',
+  output: {
+    file: 'lib/helpers/readiumZipServiceWorker.js',
+    format: 'iife',
+    sourcemap: isDev ? 'inline' : false,
+  },
+  plugins: [
+    ...basePlugins({
+      tsconfigPath: './web/src/tsconfig.rollup.json',
+      sourcemap: isDev,
+    }),
+    terserPlugin(),
+  ],
+};
+
+export default [mainConfig, swConfig];

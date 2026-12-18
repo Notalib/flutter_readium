@@ -94,6 +94,8 @@ tmp
 # .codegraph/ carries its own .gitignore (tracked), so no entry needed here.
 *.js
 *.css
+# Hand-written, unlike the generated bundles above.
+!flutter_readium/example/web/flutter_bootstrap.js
 
 # Test fixtures — generated from the readium-test-resources repo by
 # bin/build_test_fixtures (run via bin/install locally, or the

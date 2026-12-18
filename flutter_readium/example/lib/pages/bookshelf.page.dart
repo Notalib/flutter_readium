@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -205,7 +206,7 @@ class BookshelfPageState extends State<BookshelfPage> {
                           ),
                         ),
                 ),
-                if (!kIsWeb) _buildAddBookCard(context),
+                _buildAddBookCard(context),
               ],
             ),
     ),
@@ -262,7 +263,10 @@ class BookshelfPageState extends State<BookshelfPage> {
 
   /// Opens the OS file picker and, on success, adds the picked publication to
   /// the shelf in place (no copy into app storage) and persists its URL.
+  /// On web a picked zip archive opens straight into the reader instead: its
+  /// virtual URL is deleted when the publication closes, so it cannot sit on the shelf.
   Future<void> _pickAndAddPublication() async {
+    if (kIsWeb) return _pickAndOpenArchive();
     try {
       final url = await DeviceFileImporter.pickPublicationUrl();
       if (url == null) return; // User canceled.
@@ -283,6 +287,29 @@ class BookshelfPageState extends State<BookshelfPage> {
         _testPublicationURLs = [..._testPublicationURLs, url];
         _sortPublicationsInPlace();
       });
+    } on UnsupportedFormatException catch (e) {
+      _toast(e.toString());
+    } on Object catch (e) {
+      _log.severe('Error picking publication: $e');
+      _toast('Error picking file: $e');
+    }
+  }
+
+  /// Web: opens a picked zip archive from its bytes and goes straight to the player.
+  Future<void> _pickAndOpenArchive() async {
+    try {
+      final picked = await DeviceFileImporter.pickPublicationBytes();
+      if (picked == null) return; // User canceled.
+      final publication = await _flutterReadiumPlugin.openPublicationFromBytes(picked.bytes, picked.name);
+      final url = publication.links.firstWhereOrNull((final link) => link.rels.contains('self'))?.href;
+      if (url == null) {
+        _toast('Could not open the selected file as a publication');
+        return;
+      }
+      if (!mounted) return;
+      context.read<PlayerControlsBloc>().resetCurrentLocator();
+      context.read<PublicationBloc>().add(OpenPublication(publicationUrl: url));
+      Navigator.restorablePushNamed(context, '/player');
     } on UnsupportedFormatException catch (e) {
       _toast(e.toString());
     } on Object catch (e) {

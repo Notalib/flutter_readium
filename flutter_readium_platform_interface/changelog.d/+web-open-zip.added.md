@@ -1,0 +1,1 @@
+**`openPublicationFromBytes(bytes, fileName)`** opens a packaged archive (.webpub, .audiobook, .divina, .cbz) from a byte buffer, e.g. a file picked with `file_picker`. Web-only: native platforms already open these archives from a URL, so write the bytes to a file and use `openPublication` there.

@@ -8,6 +8,7 @@
 |--------|-------------|
 | `loadPublication(url)` | Parse a publication manifest without opening it for reading. Never affects the open publication. |
 | `openPublication(url)` | Open a publication for reading; required before showing [ReadiumReaderWidget] or using any navigation API. :warning: Only one publication can be open at a time. Opening the URL that is already open returns that publication without reloading it; call `closePublication()` first to reload. |
+| `openPublicationFromBytes(bytes, fileName)` | Open a packaged archive (.webpub, .audiobook, .divina, .cbz) from a byte buffer, e.g. picked with `file_picker`. Web-only; on native, write the bytes to a file and use `openPublication`. The archive is deleted when the publication is closed or another one is opened, so its URL cannot be reopened afterwards. See [installation](../getting-started/installation.md#zipped-publications-optional) for the service-worker setup. |
 | `closePublication()` | Close the current publication and release native resources |
 
 ```dart
@@ -61,6 +62,7 @@ await FlutterReadium().applyDecorations('highlights', []);
 | `ttsGetAvailableVoices()` | List all available voices |
 | `ttsSetVoice(id, language)` | Set a specific voice; `language` scopes it to a content language |
 | `setDecorationStyle(utterance, range)` | Set decoration styles for TTS highlighting |
+| `ttsSetExternalEngine(synthesizer)` | Play the audio of each utterance from `synthesizer` instead of the platform engine; `null` restores it. iOS and Android. See [custom-tts-engine.md](../guides/custom-tts-engine.md) |
 
 Available voices include the platform identifier, name, language, network status, gender and quality. When Readium Speech recognizes a voice, it provides a friendly `label`. Platform-reported `male` or `female` gender is preserved; a missing, `null`, or `unspecified` gender uses catalog gender when available, otherwise it remains `unspecified`. Platform-reported quality is preserved; when missing, it falls back to the highest quality listed by Readium Speech, which may describe a different variant. `label` is `null` when no match is found. Readium Speech `veryHigh` maps to `TTSVoiceQuality.highest`.
 
