@@ -9,7 +9,7 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
   private var _initialLocator: Locator?
 
   internal var synthesizer: PublicationSpeechSynthesizer?
-  internal var engine: AVTTSEngine?
+  internal var engine: TTSEngine?
   internal var preferences: TTSPreferences
   internal var nowPlayingUpdater: NowPlayingInfoUpdater
 
@@ -53,7 +53,13 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
   }
 
   public func initNavigator() -> Void {
-    self.engine = AVTTSEngine()
+    if ExternalTTSBridge.shared.enabled {
+      self.engine = ExternalTTSEngine(speed: { [weak self] in
+        (self?.preferences.rate ?? AVSpeechUtteranceDefaultSpeechRate) / AVSpeechUtteranceDefaultSpeechRate
+      })
+    } else {
+      self.engine = AVTTSEngine()
+    }
     self.synthesizer = PublicationSpeechSynthesizer(
       publication: publication,
       config: PublicationSpeechSynthesizer.Configuration(
@@ -64,7 +70,7 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
         return self.engine!
       }
     )!
-    engine?.delegate = self
+    (engine as? AVTTSEngine)?.delegate = self
     self.synthesizer?.delegate = self
 
     self.setupNavigatorStateListeners()
@@ -110,7 +116,7 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
     if (self.synthesizer != nil) {
       self.synthesizer?.stop()
       self.synthesizer?.delegate = nil
-      self.engine?.delegate = nil
+      (self.engine as? AVTTSEngine)?.delegate = nil
       self.listener?.timebasedNavigator(self, didChangeState: .init(state: .none))
     }
     self.listener = nil

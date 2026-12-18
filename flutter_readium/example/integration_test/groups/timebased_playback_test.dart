@@ -1,4 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/widgets.dart';
@@ -32,6 +36,41 @@ void main() {
       },
     );
 
+    testWidgets(
+      'EPUB TTS plays the audio of an external engine utterance by utterance',
+      skip: kIsWeb,
+      (_) async {
+        final path = harness.fixturePath(
+          FixtureKeys.reflowableEpub,
+          reason: 'Fixture ${FixtureKeys.reflowableEpub} missing from asset bundle',
+        );
+        final tone = await _writeToneWav();
+        final utterances = <String>[];
+        final twoUtterances = Completer<void>();
+        await harness.readium.ttsSetExternalEngine((request) async {
+          utterances.add(request.text);
+          if (utterances.length >= 2 && !twoUtterances.isCompleted) twoUtterances.complete();
+          return tone.path;
+        });
+        addTearDown(() => harness.readium.ttsSetExternalEngine(null));
+
+        await timedPhase('TTS openPublication', () => harness.readium.openPublication(path));
+        await timedPhase('TTS enable', () => harness.readium.ttsEnable(TTSPreferences(speed: 1.0)));
+        await timedPhase('TTS play', () => harness.readium.play(null));
+        await timedPhase(
+          'second utterance',
+          () => twoUtterances.future.timeout(
+            const Duration(seconds: 60),
+            onTimeout: () => fail('The external engine was asked for ${utterances.length} utterance(s), expected 2'),
+          ),
+          timeout: const Duration(seconds: 61),
+        );
+        await timedPhase('TTS pause', harness.readium.pause);
+
+        expect(utterances.every((text) => text.trim().isNotEmpty), isTrue);
+      },
+    );
+
     testWidgets('media-overlay WebPub opens and plays audio on native', (_) async {
       final path = harness.fixturePath(
         FixtureKeys.overlayWebpub,
@@ -50,6 +89,59 @@ void main() {
         );
       }
     });
+
+    // Both fixtures narrate the page-3 break as the last cue of 38533-0003; page 4 starts in 38533-0005.
+    for (final fixture in [FixtureKeys.overlayWebpub, FixtureKeys.guidedNav]) {
+      testWidgets('narration locators carry the physical page ($fixture)', skip: kIsWeb, (tester) async {
+        final path = harness.fixturePath(fixture, reason: 'Fixture $fixture missing from asset bundle');
+        await harness.readium.openPublication(path);
+        final states = <ReadiumTimebasedState>[];
+        final sub = harness.readium.onTimebasedPlayerStateChanged.listen(states.add);
+        addTearDown(sub.cancel);
+        await harness.readium
+            .audioEnable(prefs: AudioPreferences(speed: 1.0))
+            .timeout(
+              const Duration(seconds: 30),
+              onTimeout: () => fail('audioEnable did not complete within 30 seconds'),
+            );
+
+        Future<String?> pageAt(String href, String id) async {
+          states.clear();
+          final navigated = await harness.readium.goToLocator(
+            Locator(
+              href: href,
+              type: 'application/xhtml+xml',
+              locations: Locations(cssSelector: '#$id'),
+            ),
+          );
+          expect(navigated, isTrue, reason: 'goToLocator should find the cue $href#$id');
+          // goToLocator first publishes the requested locator; wait for the player's own, which has a time fragment.
+          bool atCue(ReadiumTimebasedState state) =>
+              state.currentLocator?.locations?.cssSelector == '#$id' &&
+              state.currentLocator?.locations?.timeFragment != null;
+          await waitWithPump(
+            tester,
+            () => states.any(atCue),
+            timeout: const Duration(seconds: 30),
+            reason: 'No timebased state reached $href#$id',
+            diagnostics: () => 'states=${states.map((s) => s.currentLocator?.locations).toList()}',
+          );
+          return states.lastWhere(atCue).currentLocator?.locations?.physicalPage;
+        }
+
+        expect(
+          await pageAt('38533-0003-generic.xhtml', 'uwlh00022'),
+          isNull,
+          reason: 'No page break precedes this cue',
+        );
+        expect(await pageAt('38533-0003-generic.xhtml', 'uwlh00025'), '3', reason: 'The page-3 break sets the page');
+        expect(
+          await pageAt('38533-0004-generic.xhtml', 'uwlh00026'),
+          '3',
+          reason: 'The page carries into the next resource',
+        );
+      });
+    }
 
     testWidgets(
       'ToC section navigates to its first narrated child',
@@ -1396,3 +1488,34 @@ String _chapterFile(String href) => href.split('#').first.split('?').first.split
 /// CI can take longer than their short stall timeouts to start cold playback, which is a real stall.
 Iterable<ReadiumError> _retriesAfter(List<ReadiumError> errors, int skip) =>
     errors.skip(skip).where((error) => error.codeEnum == ReadiumErrorCode.audioStreamRetry);
+
+/// Writes a short 440 Hz tone, played by the external engine test for every utterance.
+Future<File> _writeToneWav() async {
+  const sampleRate = 22050;
+  const samples = sampleRate ~/ 4;
+  final data = ByteData(44 + samples * 2);
+  void ascii(int offset, String value) {
+    for (var i = 0; i < value.length; i++) {
+      data.setUint8(offset + i, value.codeUnitAt(i));
+    }
+  }
+
+  ascii(0, 'RIFF');
+  data.setUint32(4, 36 + samples * 2, Endian.little);
+  ascii(8, 'WAVE');
+  ascii(12, 'fmt ');
+  data.setUint32(16, 16, Endian.little);
+  data.setUint16(20, 1, Endian.little);
+  data.setUint16(22, 1, Endian.little);
+  data.setUint32(24, sampleRate, Endian.little);
+  data.setUint32(28, sampleRate * 2, Endian.little);
+  data.setUint16(32, 2, Endian.little);
+  data.setUint16(34, 16, Endian.little);
+  ascii(36, 'data');
+  data.setUint32(40, samples * 2, Endian.little);
+  for (var i = 0; i < samples; i++) {
+    data.setInt16(44 + i * 2, (sin(2 * pi * 440 * i / sampleRate) * 8000).round(), Endian.little);
+  }
+  final file = File('${Directory.systemTemp.path}/external_tts_tone.wav');
+  return file.writeAsBytes(data.buffer.asUint8List());
+}

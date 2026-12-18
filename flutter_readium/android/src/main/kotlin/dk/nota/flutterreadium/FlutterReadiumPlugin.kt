@@ -1,6 +1,7 @@
 package dk.nota.flutterreadium
 
 import android.content.Context
+import dk.nota.flutterreadium.navigators.ExternalTtsBridge
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.FlutterPlugin.FlutterPluginBinding
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
@@ -57,6 +58,7 @@ class FlutterReadiumPlugin :
         publicationMethodCallHandler = PublicationMethodCallHandler()
         publicationChannel = MethodChannel(binaryMessenger, publicationChannelName)
         publicationChannel.setMethodCallHandler(publicationMethodCallHandler)
+        ExternalTtsBridge.attach(binaryMessenger)
     }
 
     override fun onMethodCall(
@@ -71,6 +73,7 @@ class FlutterReadiumPlugin :
         PluginLog.i(TAG, "onDetachedFromEngine")
         ReadiumReader.detach()
         publicationChannel.setMethodCallHandler(null)
+        ExternalTtsBridge.detach()
     }
 
     /**

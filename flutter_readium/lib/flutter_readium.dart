@@ -194,6 +194,12 @@ class FlutterReadium {
   Future<void> ttsSetPreferences(TTSPreferences preferences) =>
       _readiumCall(() => _platform.ttsSetPreferences(preferences));
 
+  /// Plays TTS with audio from [synthesizer] instead of the platform speech engine; null restores the platform engine.
+  ///
+  /// Call it before [ttsEnable]. iOS and Android only. See `docs/guides/custom-tts-engine.md`.
+  Future<void> ttsSetExternalEngine(ReaderTTSSynthesizer? synthesizer) =>
+      _readiumCall(() => _platform.ttsSetExternalEngine(synthesizer));
+
   /// Sets the decoration styles used to highlight the active TTS utterance and the surrounding range.
   Future<void> setDecorationStyle(
     ReaderDecorationStyle? utteranceDecoration,
@@ -259,7 +265,8 @@ class FlutterReadium {
   /// Currently fired by DiViNa comic navigators; future: Media Overlay.
   Stream<bool> get onNarrationSyncChanged => _platform.onNarrationSyncChanged;
 
-  /// Enables audio playback for the currently opened publication, optionally applying [prefs] and starting from [fromLocator].
+  /// Enables audio playback for the currently opened publication, optionally applying [prefs] and
+  /// positioned at [fromLocator]. It does not start playback: call [play] for that.
   Future<void> audioEnable({AudioPreferences? prefs, Locator? fromLocator}) =>
       _fader.playWith(() => _readiumCall(() => _platform.audioEnable(prefs: prefs, fromLocator: fromLocator)));
 

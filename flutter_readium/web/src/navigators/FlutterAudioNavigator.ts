@@ -429,6 +429,8 @@ export function seekAudioAndResume(
     log.debug("seekAudioAndResume: already at target", audioLocator.href, audioLocator.locations?.fragments?.[0] ?? "");
     if (resumePlaying) {
       resumePlayback(nav); // pauses first, which forces a paused→playing transition
+    } else {
+      pauseIfPlaying(nav); // as the seek below does, so the target never decides the play state
     }
     return Promise.resolve();
   }

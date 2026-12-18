@@ -1416,7 +1416,7 @@ object ReadiumReader :
 
         // Get the available voices from the TTS navigator.
         // If the TTS navigator hasn't been initialized, create a dummy AndroidTtsEngine.
-        availableTtsVoices = ttsNavigator?.voices ?: AndroidTtsEngine
+        availableTtsVoices = ttsNavigator?.voices?.takeIf { it.isNotEmpty() } ?: AndroidTtsEngine
             .invoke(
                 context,
                 {
@@ -1434,6 +1434,9 @@ object ReadiumReader :
 
         return availableTtsVoices ?: setOf()
     }
+
+    val isExternalTtsActive: Boolean
+        get() = ttsNavigator?.useExternalEngine == true
 
     fun ttsGetPreferences(): FlutterTtsPreferences? = ttsNavigator?.preferences
 
