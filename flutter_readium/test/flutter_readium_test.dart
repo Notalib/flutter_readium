@@ -182,6 +182,13 @@ class MockFlutterReadiumPlatform with MockPlatformInterfaceMixin implements Flut
     lastAudioRecoveryPolicy = policy;
   }
 
+  IOSAudioSessionConfig? lastIOSAudioSessionConfig;
+
+  @override
+  Future<void> setIOSAudioSessionConfig(IOSAudioSessionConfig config) async {
+    lastIOSAudioSessionConfig = config;
+  }
+
   @override
   Future<String> getResourceUrl(String href) async => _maybeThrow('getResourceUrl', 'file:///tmp/$href');
 
@@ -259,6 +266,14 @@ void main() {
       const policy = AudioRecoveryPolicy(maxAttempts: 5, backoffBaseSeconds: 0.5);
       await reader.setAudioRecoveryPolicy(policy);
       expect(platform.lastAudioRecoveryPolicy, policy);
+    });
+  });
+
+  group('setIOSAudioSessionConfig', () {
+    test('delegates the config to the platform', () async {
+      const config = IOSAudioSessionConfig(category: IOSAudioSessionCategory.playAndRecord);
+      await reader.setIOSAudioSessionConfig(config);
+      expect(platform.lastIOSAudioSessionConfig, config);
     });
   });
 
