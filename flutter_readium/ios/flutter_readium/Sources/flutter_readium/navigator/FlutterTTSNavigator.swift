@@ -66,6 +66,8 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
         defaultLanguage: preferences.overrideLanguage,
         voiceIdentifier: preferences.voiceIdentifier,
       ),
+      audioSessionConfig: AudioSessionConfig.current,
+      audioSession: AudioSessionConfig.manager(for: AudioSessionConfig.current),
       engineFactory: {
         return self.engine!
       }

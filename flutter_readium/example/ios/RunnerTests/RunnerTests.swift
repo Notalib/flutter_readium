@@ -227,6 +227,73 @@ final class AudioRecoveryPolicyTests: XCTestCase {
   }
 }
 
+final class AudioSessionConfigTests: XCTestCase {
+  func testDefaultsToReadiumSession() {
+    XCTAssertEqual(AudioSessionConfig.fromMap(nil), AudioSessionConfig.readiumDefault)
+    XCTAssertEqual(AudioSessionConfig.fromMap([:]), AudioSessionConfig.readiumDefault)
+    XCTAssertEqual(
+      AudioSessionConfig.fromMap(["keepMicrophoneAvailable": false]), AudioSessionConfig.readiumDefault)
+  }
+
+  func testKeepMicrophoneAvailableUsesASessionIOSAccepts() throws {
+    let config = AudioSessionConfig.fromMap(["keepMicrophoneAvailable": true])
+    XCTAssertEqual(config.category, .playAndRecord)
+    // Without these, books play through the earpiece and A2DP and AirPlay routes disappear.
+    XCTAssertEqual(config.options, [.defaultToSpeaker, .allowBluetoothA2DP, .allowAirPlay])
+
+    // iOS throws on an invalid combination, and Readium only logs that error.
+    let session = AVAudioSession.sharedInstance()
+    let (category, mode, policy, options) = (
+      session.category, session.mode, session.routeSharingPolicy, session.categoryOptions
+    )
+    defer { try? session.setCategory(category, mode: mode, policy: policy, options: options) }
+    try session.setCategory(
+      config.category, mode: config.mode, policy: config.routeSharingPolicy, options: config.options)
+  }
+}
+
+final class MicrophoneAudioSessionTests: XCTestCase {
+  private final class Navigator: AudioSessionUser {
+    func play() {}
+  }
+
+  private final class FakeSession: AudioSessionManaging {
+    var starts: [ObjectIdentifier] = []
+    var ends = 0
+    var playing: [Bool] = []
+
+    func start(with user: AudioSessionUser, isPlaying: Bool) { starts.append(ObjectIdentifier(user)) }
+    func end(for user: AudioSessionUser) { ends += 1 }
+    func user(_ user: AudioSessionUser, didChangePlaying isPlaying: Bool) { playing.append(isPlaying) }
+  }
+
+  @MainActor
+  func testSessionStaysWithOneUserWhenPlaybackMovesToAnotherBook() async {
+    let readium = FakeSession()
+    let session = MicrophoneAudioSession(delegate: readium)
+    let first = Navigator()
+    let second = Navigator()
+
+    session.start(with: first, isPlaying: false)
+    session.user(first, didChangePlaying: true)
+    session.start(with: second, isPlaying: false)
+    session.user(second, didChangePlaying: true)
+    // The first navigator is released late and must not mark the second as paused.
+    session.user(first, didChangePlaying: false)
+    session.end(for: first)
+    await Task { @MainActor in }.value
+
+    XCTAssertEqual(Set(readium.starts).count, 1)
+    XCTAssertEqual(readium.playing, [true, true])
+
+    session.end(for: second)
+    await Task { @MainActor in }.value
+
+    XCTAssertEqual(readium.playing, [true, true, false])
+    XCTAssertEqual(readium.ends, 0)
+  }
+}
+
 final class BackgroundPlaybackGapTests: XCTestCase {
   func testSameResourceAdvancesAfterHalfASecond() {
     XCTAssertFalse(playbackAdvancedPastGap(fromResourceIndex: 2, time: 10, toResourceIndex: 2, time: 10.5))
