@@ -1,0 +1,3 @@
+**Web: `openPublicationFromBytes` opens picked zip archives.**
+The archive is unpacked into browser storage and served by the plugin's `readiumZipServiceWorker.js`, so audio, FXL frames and resources work as with a served publication. Image-only CBZs get a manifest generated automatically. The archive is deleted when the publication closes or another one opens, so its URL cannot be reopened.
+Serve the worker in the app's base directory and add a `web/flutter_bootstrap.js` that loads Flutter without its own service worker; see the [setup](https://github.com/Notalib/flutter_readium/blob/main/docs/getting-started/installation.md#zipped-publications-optional).

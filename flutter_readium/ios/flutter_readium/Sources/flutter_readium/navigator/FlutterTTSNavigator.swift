@@ -18,6 +18,8 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
   @Published internal var playingWordRange: Locator?
   internal var subscriptions: Set<AnyCancellable> = []
   internal var progressionLookup: [AnyURL: [Locator]] = [:]
+  private var resumeAfterInterruption = false
+  private var remoteCommandsSetUp = false
 
   public var publication: Publication {
     get {
@@ -53,27 +55,62 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
   }
 
   public func initNavigator() -> Void {
+    let engine: TTSEngine
     if ExternalTTSBridge.shared.enabled {
-      self.engine = ExternalTTSEngine(speed: { [weak self] in
+      engine = ExternalTTSEngine(speed: { [weak self] in
         (self?.preferences.rate ?? AVSpeechUtteranceDefaultSpeechRate) / AVSpeechUtteranceDefaultSpeechRate
       })
     } else {
-      self.engine = AVTTSEngine()
+      engine = AVTTSEngine()
     }
+    self.engine = engine
     self.synthesizer = PublicationSpeechSynthesizer(
       publication: publication,
       config: PublicationSpeechSynthesizer.Configuration(
         defaultLanguage: preferences.overrideLanguage,
         voiceIdentifier: preferences.voiceIdentifier,
       ),
-      engineFactory: {
-        return self.engine!
-      }
+      // The synthesizer keeps this closure, so capturing self would leak the navigator.
+      engineFactory: { engine }
     )!
     (engine as? AVTTSEngine)?.delegate = self
     self.synthesizer?.delegate = self
 
     self.setupNavigatorStateListeners()
+    self.setupInterruptionListener()
+  }
+
+  /// Pauses for calls, Siri and other apps' audio. Neither engine reports these, so the state would stay `playing`.
+  private func setupInterruptionListener() {
+    NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
+      .receive(on: DispatchQueue.main)
+      .sink { [weak self] notification in
+        self?.handleInterruption(notification)
+      }
+      .store(in: &subscriptions)
+  }
+
+  private func handleInterruption(_ notification: Notification) {
+    guard let info = notification.userInfo,
+          let rawType = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+          let type = AVAudioSession.InterruptionType(rawValue: rawType) else {
+      return
+    }
+    switch type {
+    case .began:
+      guard case .playing = synthesizer?.state else { return }
+      resumeAfterInterruption = true
+      synthesizer?.pause()
+    case .ended:
+      let options = AVAudioSession.InterruptionOptions(rawValue: info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+      // The user may have started playback again, and resume() on a playing synthesizer silences it.
+      if resumeAfterInterruption, options.contains(.shouldResume), case .paused = synthesizer?.state {
+        synthesizer?.resume()
+      }
+      resumeAfterInterruption = false
+    @unknown default:
+      break
+    }
   }
 
   private func setupNavigatorStateListeners() -> Void {
@@ -126,6 +163,9 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
   public func play(fromLocator: Locator?) async -> Void {
     self.synthesizer?.start(from: fromLocator ?? initialLocator)
     nowPlayingUpdater.setupNowPlayingInfo()
+    // Once only: it adds remote-command targets without removing old ones.
+    guard !remoteCommandsSetUp else { return }
+    remoteCommandsSetUp = true
     nowPlayingUpdater.setupCommandCenterControls(
       preferredIntervals: [],
       skipTrackEnabled: true,
@@ -134,6 +174,7 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
   }
 
   public func pause() async -> Void {
+    resumeAfterInterruption = false
     self.synthesizer?.pause()
   }
 
@@ -145,9 +186,12 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
     guard let synth = self.synthesizer else {
       return
     }
-    if case .playing(_,_) = synth.state {
+    switch synth.state {
+    case .playing:
       await self.pause()
-    } else {
+    case .paused:
+      await self.resume()
+    case .stopped:
       await self.play(fromLocator: nil)
     }
   }
