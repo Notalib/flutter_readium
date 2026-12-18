@@ -288,6 +288,126 @@ final class ReadiumAVPlayerLookupTests: XCTestCase {
   }
 }
 
+@MainActor
+final class AudioOutputVolumeTests: XCTestCase {
+  override func tearDown() {
+    FlutterAudioNavigator.outputVolume = 1.0
+    super.tearDown()
+  }
+
+  private func makeNavigator() async throws -> FlutterAudioNavigator {
+    let navigator = FlutterAudioNavigator(
+      publication: Publication(manifest: Manifest(
+        metadata: Metadata(title: "Audiobook"),
+        readingOrder: [Link(href: "track1.mp3", mediaType: .mp3)])),
+      preferences: FlutterAudioPreferences(),
+      initialLocator: nil)
+    try await navigator.initNavigator()
+    return navigator
+  }
+
+  private func playerVolume(_ navigator: FlutterAudioNavigator) -> Float? {
+    navigator._audioNavigator.flatMap(readiumAVPlayer(in:))?.volume
+  }
+
+  func testNewNavigatorStartsAtTheOutputVolume() async throws {
+    FlutterAudioNavigator.setOutputVolume(0.3, on: nil)
+
+    let navigator = try await makeNavigator()
+
+    XCTAssertEqual(playerVolume(navigator), 0.3)
+  }
+
+  func testSetOutputVolumeWritesTheCurrentPlayer() async throws {
+    let navigator = try await makeNavigator()
+
+    FlutterAudioNavigator.setOutputVolume(0.25, on: navigator)
+
+    XCTAssertEqual(playerVolume(navigator), 0.25)
+  }
+
+  func testSettingPreferencesKeepsTheOutputVolume() async throws {
+    let navigator = try await makeNavigator()
+    FlutterAudioNavigator.setOutputVolume(0.4, on: navigator)
+
+    navigator.setAudioPreferences(FlutterAudioPreferences(rate: 1.5))
+
+    XCTAssertEqual(playerVolume(navigator), 0.4)
+  }
+
+  // The navigator advances itself so a pause made while the next resource loads holds.
+  func testNavigatorTakesOverAdvancingToTheNextResource() async throws {
+    let navigator = try await makeNavigator()
+
+    XCTAssertFalse(navigator.navigator(navigator._audioNavigator!, shouldPlayNextResource: MediaPlaybackInfo()))
+  }
+}
+
+@MainActor
+final class AudioRecoveryPauseTests: XCTestCase {
+  override func tearDown() {
+    AudioRecoveryPolicy.current = AudioRecoveryPolicy()
+    super.tearDown()
+  }
+
+  /// A navigator that was playing when a retryable read error started its only recovery attempt.
+  private func makeRecoveringNavigator(backoff: TimeInterval) async throws -> FlutterAudioNavigator {
+    AudioRecoveryPolicy.current = AudioRecoveryPolicy(
+      maxAttempts: 1, backoffBaseSeconds: backoff, connectionTimeoutSeconds: 3)
+    let navigator = FlutterAudioNavigator(
+      publication: Publication(manifest: Manifest(
+        metadata: Metadata(title: "Audiobook"),
+        readingOrder: [Link(href: "track1.mp3", mediaType: .mp3)])),
+      preferences: FlutterAudioPreferences(),
+      initialLocator: nil)
+    try await navigator.initNavigator()
+    navigator._playbackIntent = true
+    navigator.handleResourceReadError(href: AnyURL(string: "track1.mp3")!, error: .access(.http(.offline(nil))))
+    XCTAssertNotNil(navigator._recoveryTask)
+    return navigator
+  }
+
+  private func assertPaused(_ navigator: FlutterAudioNavigator, line: UInt = #line) {
+    XCTAssertFalse(navigator._hasFailed, line: line)
+    XCTAssertEqual(navigator._lastTimebasedPlayerState?.state, .paused, line: line)
+    // Only a player that was told to play loads an item.
+    let player = navigator._audioNavigator.flatMap(readiumAVPlayer(in:))
+    XCTAssertNotNil(player, line: line)
+    XCTAssertNil(player?.currentItem, line: line)
+  }
+
+  func testPauseWhileWaitingToRetryHolds() async throws {
+    let navigator = try await makeRecoveringNavigator(backoff: 0.3)
+
+    await navigator.pause()
+    await navigator._recoveryTask?.value
+
+    assertPaused(navigator)
+  }
+
+  func testPauseWhileTheRebuiltPlayerIsCheckedIsNotAFailure() async throws {
+    let navigator = try await makeRecoveringNavigator(backoff: 0)
+    let failed = navigator._audioNavigator
+    while navigator._audioNavigator === failed { try await Task.sleep(nanoseconds: 10_000_000) }
+
+    await navigator.pause()
+    await navigator._recoveryTask?.value
+
+    assertPaused(navigator)
+  }
+
+  func testPlayAfterAPauseWhileWaitingStillRecovers() async throws {
+    let navigator = try await makeRecoveringNavigator(backoff: 0.3)
+
+    await navigator.pause()
+    await navigator.resume()
+    await navigator._recoveryTask?.value
+
+    // The track does not exist, so an attempt that played it fails.
+    XCTAssertTrue(navigator._hasFailed)
+  }
+}
+
 final class AudioResourceLoadingWatchdogTests: XCTestCase {
   func testWatchesExactlyWhilePlaybackIsIntended() {
     XCTAssertFalse(shouldWatchForResourceLoading(playbackIntent: false))

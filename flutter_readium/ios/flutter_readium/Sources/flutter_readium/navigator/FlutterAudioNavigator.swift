@@ -85,7 +85,7 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
       publication: publication,
       initialLocation: initialLocation,
       config: AudioNavigator.Configuration(
-        preferences: AudioPreferences(fromFlutterPrefs: _preferences),
+        preferences: AudioPreferences(fromFlutterPrefs: _preferences, volume: Self.outputVolume),
         playbackRefreshInterval: _preferences.updateIntervalSecs,
       ),
       // Keeps the AVAudioSession active through automatic pauses in the background; see
@@ -501,8 +501,16 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
       Log.navigator.debug("Resource \(info.resourceIndex) finished, advancing to next resource")
       // The player is stopped until the next resource has loaded.
       _backgroundHold.hold(resourceIndex: info.resourceIndex, time: info.time)
+      // The toolkit's own advance calls play() once the next resource has loaded, which
+      // undoes a pause() made while it loads. Advance here and play only if still intended.
+      Task { @MainActor [weak self] in
+        guard let navigator = self?._audioNavigator, await navigator.goForward() else { return }
+        if self?._playbackIntent == true {
+          navigator.play()
+        }
+      }
     }
-    return true
+    return false
   }
 
   public func navigator(_ navigator: any ReadiumNavigator.Navigator, presentError error: ReadiumNavigator.NavigatorError) {
@@ -515,6 +523,27 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
   }
 
   // MARK: AudioNavigator specific API
+
+  /// Output volume (0–1) for every audio navigator, kept across publications and rebuilds.
+  /// New navigators start with it, so the first sound already has this volume.
+  @MainActor static var outputVolume: Double = 1.0
+  @MainActor private static var volumeWarningLogged = false
+
+  /// Sets the output volume and writes it to the current player directly. Unlike
+  /// `submitPreferences`, this has no other side effects, so it suits fades.
+  @MainActor
+  static func setOutputVolume(_ volume: Double, on navigator: FlutterAudioNavigator?) {
+    outputVolume = volume
+    guard let audioNavigator = navigator?._audioNavigator else { return }
+    guard let player = readiumAVPlayer(in: audioNavigator) else {
+      if !volumeWarningLogged {
+        volumeWarningLogged = true
+        Log.navigator.warn("Toolkit AVPlayer not found; audioSetVolume only applies to new navigators")
+      }
+      return
+    }
+    player.volume = Float(volume)
+  }
 
   @MainActor
   func setAudioPreferences(_ preferences: FlutterAudioPreferences) {
@@ -530,7 +559,7 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
     }
 
     /// Update the Audio Navigator.
-    self._audioNavigator?.submitPreferences(AudioPreferences(fromFlutterPrefs: preferences))
+    self._audioNavigator?.submitPreferences(AudioPreferences(fromFlutterPrefs: preferences, volume: Self.outputVolume))
     /// Update the CommandCenter controls.
     self._nowPlayingUpdater.setupCommandCenterControls(
       preferredIntervals: [_preferences.seekInterval],
@@ -683,15 +712,25 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
 
         try? await Task.sleep(nanoseconds: UInt64(self._recoveryPolicy.delay(forAttempt: attempt) * 1_000_000_000))
         if Task.isCancelled { return }
+        guard self._playbackIntent else {
+          await self.endRecoveryPaused(at: resumeLocator)
+          return
+        }
 
         guard await self.rebuildNavigator(at: resumeLocator) else {
           continue
         }
+        self._audioNavigator?.play()
 
         // connectionTimeoutSeconds is the policy knob for how long each attempt
         // gets to prove playback advanced (Android/web share this meaning).
         if await self.playbackAdvanced(withinSeconds: self._recoveryPolicy.connectionTimeoutSeconds) {
           return  // recovered — regular state emissions resume via delegate
+        }
+        if Task.isCancelled { return }
+        guard self._playbackIntent else {
+          await self.endRecoveryPaused(at: resumeLocator)
+          return
         }
       }
 
@@ -806,7 +845,15 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
     }
   }
 
-  /// Tears down and rebuilds the upstream navigator. Required for recovery:
+  /// Ends a recovery because the app or the user paused. Leaves a fresh player paused at
+  /// `locator`: a player that is still loading would start once it has loaded.
+  @MainActor
+  private func endRecoveryPaused(at locator: Locator?) async {
+    guard await rebuildNavigator(at: locator) else { return }
+    submitRecoveryState(.paused, locator: locator)
+  }
+
+  /// Tears down and rebuilds the upstream navigator, without playing it. Required for recovery:
   /// upstream never replaces a failed AVPlayerItem for the same resource index.
   @MainActor
   private func rebuildNavigator(at locator: Locator?) async -> Bool {
@@ -821,18 +868,17 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
       return false
     }
     _audioNavigator = navigator
-    navigator.play()
     return true
   }
 
   /// True once [offsetAdvanced] within `timeout`. Called from `startRecovery` with
   /// `connectionTimeoutSeconds` — the window each recovery attempt gets to prove
-  /// playback advanced after rebuilding the navigator.
+  /// playback advanced after rebuilding the navigator. Returns false early on a pause.
   @MainActor
   private func playbackAdvanced(withinSeconds timeout: TimeInterval) async -> Bool {
     let startTime = playback.time
     let deadline = Date().addingTimeInterval(timeout)
-    while Date() < deadline, !Task.isCancelled {
+    while Date() < deadline, !Task.isCancelled, _playbackIntent {
       if offsetAdvanced(sinceTime: startTime) {
         return true
       }

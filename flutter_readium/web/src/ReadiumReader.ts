@@ -26,9 +26,9 @@ import {
   isPlayingOrResuming,
   makePlainAudioLocatorEnricher,
   pauseForUser,
+  resumePlayback,
   seekAudioAndResume,
   setAudioEmissionsEnabled,
-  setResuming,
 } from "./navigators/FlutterAudioNavigator";
 import { AudioRecoveryPolicy, setCurrentAudioRecoveryPolicy } from "./navigators/AudioStreamErrorPolicy";
 import { FlutterTTSNavigator } from "./navigators/FlutterTTSNavigator";
@@ -37,7 +37,7 @@ import { initializeMediaOverlayNavigator, initializeGuidedNavigationNavigator } 
 // Preferences
 import { setEpubPreferencesFromString, pluginPrefsFromJson } from "./preferences/FlutterEpubPreferences";
 import { ttsPreferencesFromJson } from "./preferences/FlutterTTSPreferences";
-import { applyAudioPreferences } from "./preferences/FlutterAudioPreferences";
+import { applyAudioPreferences, applyOutputVolume, setOutputVolume } from "./preferences/FlutterAudioPreferences";
 // Sync narration
 import {
   ComicRegion,
@@ -1017,6 +1017,7 @@ class _ReadiumReader {
       return false;
     }
     this._audioNav = nav;
+    applyOutputVolume(nav);
     this._audioNavPublication = publication;
     if (syncItems !== undefined) {
       this._syncItems = syncItems;
@@ -1125,6 +1126,7 @@ class _ReadiumReader {
         this._activeAudioPreferencesJson,
         (nav) => {
           this._audioNav = nav;
+          applyOutputVolume(nav);
           this._audioNavPublication = retryPublication;
           FlutterAudioNavigator.setPlaybackIntent(true);
           nav.play();
@@ -1148,8 +1150,7 @@ class _ReadiumReader {
       }
     }
     FlutterAudioNavigator.setPlaybackIntent(true);
-    setResuming(this._audioNav, true);
-    this._audioNav.play();
+    resumePlayback(this._audioNav);
   }
 
   public pause(): void {
@@ -1164,8 +1165,7 @@ class _ReadiumReader {
     if (this._ttsEngine) { this._ttsEngine.resume(); return; }
     FlutterAudioNavigator.setPlaybackIntent(true);
     if (!this._audioNav) return;
-    setResuming(this._audioNav, true);
-    this._audioNav.play();
+    resumePlayback(this._audioNav);
   }
 
   public stop(): void {
@@ -1806,6 +1806,11 @@ class _ReadiumReader {
     }
 
     log.warn("audioEnable: no audiobook or Media Overlay content detected");
+  }
+
+  public setAudioVolume(volume: number): void {
+    log.debug("setAudioVolume", volume);
+    setOutputVolume(volume, this._audioNav);
   }
 
   public setAudioPreferences(preferencesJson: string): void {

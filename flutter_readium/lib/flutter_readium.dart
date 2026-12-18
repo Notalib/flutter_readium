@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_readium_platform_interface/flutter_readium_platform_interface.dart';
 
 import 'network_image_codec_switch.dart';
+import 'src/audio_fader.dart';
 
 export 'package:flutter_readium_platform_interface/flutter_readium_platform_interface.dart';
 
@@ -48,6 +49,13 @@ class FlutterReadium {
   static FlutterReadiumPlatform get _platform => FlutterReadiumPlatform.instance;
 
   Future<T> _readiumCall<T>(Future<T> Function() call) => _convertReadiumErrors(call);
+
+  late final _fader = AudioFader(
+    writeVolume: (volume) => _readiumCall(() => _platform.audioSetVolume(volume)),
+    pausePlayer: () => _readiumCall(() => _platform.pause()),
+    playerStates: () => _platform.onTimebasedPlayerStateChanged,
+    externalCommands: () => _platform.onExternalPlaybackCommand,
+  );
 
   /// Sets custom HTTP headers to be used for all network requests made by the reader.
   Future<void> setCustomHeaders(Map<String, String> headers) => _readiumCall(() => _platform.setCustomHeaders(headers));
@@ -127,7 +135,7 @@ class FlutterReadium {
   }
 
   /// Closes the currently opened publication, if any. This will release any resources associated with the publication and reset the reader state.
-  Future<void> closePublication() => _readiumCall(() => _platform.closePublication());
+  Future<void> closePublication() => _fader.stopWith(() => _readiumCall(() => _platform.closePublication()));
 
   /// Stream emitting the current status of the visual reader.
   Stream<ReadiumReaderStatus> get onReaderStatusChanged => _platform.onReaderStatusChanged;
@@ -200,7 +208,8 @@ class FlutterReadium {
   }
 
   /// Enables TTS (text-to-speech) for the currently opened publication, optionally applying the given [preferences].
-  Future<void> ttsEnable(TTSPreferences? preferences) => _readiumCall(() => _platform.ttsEnable(preferences));
+  Future<void> ttsEnable(TTSPreferences? preferences) =>
+      _fader.playWith(() => _readiumCall(() => _platform.ttsEnable(preferences)));
 
   /// Updates the TTS preferences for the current session without restarting TTS.
   Future<void> ttsSetPreferences(TTSPreferences preferences) =>
@@ -232,18 +241,18 @@ class FlutterReadium {
       _readiumCall(() => _platform.ttsSetVoice(voiceIdentifier, forLanguage));
 
   /// Starts playback from the given [fromLocator], or from the current position if `null`.
-  Future<void> play(Locator? fromLocator) => _readiumCall(() => _platform.play(fromLocator));
+  Future<void> play(Locator? fromLocator) => _fader.playWith(() => _readiumCall(() => _platform.play(fromLocator)));
 
   /// Stops playback and tears down the active time-based navigator.
   ///
   /// Call [audioEnable] or [ttsEnable] again before resuming audio/TTS playback.
-  Future<void> stop() => _readiumCall(() => _platform.stop());
+  Future<void> stop() => _fader.stopWith(() => _readiumCall(() => _platform.stop()));
 
   /// Pauses playback at the current position.
-  Future<void> pause() => _readiumCall(() => _platform.pause());
+  Future<void> pause() => _fader.pause();
 
   /// Resumes playback from the current position.
-  Future<void> resume() => _readiumCall(() => _platform.resume());
+  Future<void> resume() => _fader.playWith(() => _readiumCall(() => _platform.resume()));
 
   /// Skips to the next playback unit, such as the next TTS utterance or one audio seek interval.
   Future<void> next() => _readiumCall(() => _platform.next());
@@ -280,10 +289,50 @@ class FlutterReadium {
   /// Enables audio playback for the currently opened publication, optionally applying [prefs] and
   /// positioned at [fromLocator]. It does not start playback: call [play] for that.
   Future<void> audioEnable({AudioPreferences? prefs, Locator? fromLocator}) =>
-      _readiumCall(() => _platform.audioEnable(prefs: prefs, fromLocator: fromLocator));
+      _fader.playWith(() => _readiumCall(() => _platform.audioEnable(prefs: prefs, fromLocator: fromLocator)));
 
   /// Updates the audio preferences for the current session without restarting playback.
   Future<void> audioSetPreferences(AudioPreferences prefs) => _readiumCall(() => _platform.audioSetPreferences(prefs));
+
+  /// Sets the volume of audiobook and media-overlay playback, from 0.0 to 1.0.
+  ///
+  /// Works at any time, also before a publication is opened or playback
+  /// starts. The plugin keeps the value across publications and navigator
+  /// rebuilds and applies it before the first sound. It takes effect at once
+  /// with no other side effects. Defaults to 1.0. Values outside 0–1 are
+  /// clamped, and a non-finite value throws an [ArgumentError]. Has no effect
+  /// on TTS.
+  ///
+  /// To fade out, use [audioFadeOutAndPause]. A fade that is running continues
+  /// from the new volume.
+  Future<void> audioSetVolume(double volume) {
+    // clamp() passes NaN through, and players reject or mishandle it.
+    if (!volume.isFinite) throw ArgumentError.value(volume, 'volume', 'must be finite');
+    return _fader.setVolume(volume.clamp(0.0, 1.0));
+  }
+
+  /// Fades audiobook and media-overlay playback to silence over [duration],
+  /// then pauses, for example when a sleep timer ends.
+  ///
+  /// The volume from [audioSetVolume] is back when the returned future
+  /// completes, so playback never resumes quietly, also from the lock screen.
+  ///
+  /// Returns true once playback is paused, also when [pause] or the lock screen
+  /// paused it early. Returns false if the fade was cancelled, by
+  /// [audioCancelFadeOut], by [play], [resume], [audioEnable], [ttsEnable],
+  /// [stop] or [closePublication], or by a skip from the lock screen or a
+  /// headset (Android and iOS only). Seeking and navigation from the app do not
+  /// cancel it. A call during a fade joins that fade.
+  ///
+  /// Call it while audio plays. TTS volume cannot change, so TTS keeps speaking
+  /// for [duration] and is then paused; call [pause] for TTS instead.
+  Future<bool> audioFadeOutAndPause(Duration duration) => _fader.fadeOutAndPause(duration);
+
+  /// Cancels a running [audioFadeOutAndPause] and continues playing at the
+  /// volume from [audioSetVolume]. Does nothing when no fade is running.
+  ///
+  /// Call it when the user shows they are still listening, such as by seeking.
+  Future<void> audioCancelFadeOut() => _fader.cancel();
 
   /// Seeks audio playback forward or backward by the given [offset].
   ///
