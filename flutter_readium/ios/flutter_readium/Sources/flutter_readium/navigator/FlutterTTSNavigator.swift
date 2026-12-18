@@ -19,7 +19,6 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
   internal var subscriptions: Set<AnyCancellable> = []
   internal var progressionLookup: [AnyURL: [Locator]] = [:]
   private var resumeAfterInterruption = false
-  private var remoteCommandsSetUp = false
 
   public var publication: Publication {
     get {
@@ -157,15 +156,13 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
       self.listener?.timebasedNavigator(self, didChangeState: .init(state: .none))
     }
     self.listener = nil
-    nowPlayingUpdater.clearNowPlaying()
+    nowPlayingUpdater.dispose()
   }
 
   public func play(fromLocator: Locator?) async -> Void {
     self.synthesizer?.start(from: fromLocator ?? initialLocator)
     nowPlayingUpdater.setupNowPlayingInfo()
-    // Once only: it adds remote-command targets without removing old ones.
-    guard !remoteCommandsSetUp else { return }
-    remoteCommandsSetUp = true
+    // Every play: setting them up again replaces the earlier targets.
     nowPlayingUpdater.setupCommandCenterControls(
       preferredIntervals: [],
       skipTrackEnabled: true,
