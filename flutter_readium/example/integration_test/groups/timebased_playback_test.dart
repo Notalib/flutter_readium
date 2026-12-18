@@ -106,6 +106,11 @@ void main() {
         await harness.readium.ttsEnable(TTSPreferences(speed: 1.0));
         await harness.readium.play(null);
         await waitForUtterances(2, 'after play');
+        await waitUntil(
+          () => states.any((s) => s.currentLocator != null),
+          timeout: const Duration(seconds: 30),
+          reason: 'No playback state with a locator',
+        );
         final locator = states.firstWhere((s) => s.currentLocator != null).currentLocator!;
 
         expect(await harness.readium.ttsGetAvailableVoices(), isEmpty, reason: 'voices during external session');
