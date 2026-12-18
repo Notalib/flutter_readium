@@ -156,8 +156,7 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
       self.listener?.timebasedNavigator(self, didChangeState: .init(state: .none))
     }
     self.listener = nil
-    nowPlayingUpdater.clearNowPlaying()
-    nowPlayingUpdater.removeCommandCenterControls()
+    nowPlayingUpdater.dispose()
   }
 
   public func play(fromLocator: Locator?) async -> Void {

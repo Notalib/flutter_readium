@@ -3,6 +3,7 @@ import XCTest
 @testable import flutter_readium
 
 // MPRemoteCommand cannot list or fire its targets, so these count the tokens the updater keeps.
+@MainActor
 final class NowPlayingInfoUpdaterTests: XCTestCase {
   private func makeUpdater() -> NowPlayingInfoUpdater {
     NowPlayingInfoUpdater(withPublication: Publication(manifest: Manifest(metadata: Metadata(title: "Test"))))
@@ -20,7 +21,15 @@ final class NowPlayingInfoUpdaterTests: XCTestCase {
     updater.setupCommandCenterControls(preferredIntervals: [])
     XCTAssertEqual(updater.commandTargets.count, 3, "play, pause and toggle only")
 
-    updater.removeCommandCenterControls()
+    updater.dispose()
+    XCTAssertTrue(updater.commandTargets.isEmpty)
+  }
+
+  // An audio play suspended in a seek can resume after dispose and set up again.
+  func testSetupAfterDisposeRegistersNothing() {
+    let updater = makeUpdater()
+    updater.dispose()
+    updater.setupCommandCenterControls(preferredIntervals: [30], skipTrackEnabled: true, seekToEnabled: true)
     XCTAssertTrue(updater.commandTargets.isEmpty)
   }
 }

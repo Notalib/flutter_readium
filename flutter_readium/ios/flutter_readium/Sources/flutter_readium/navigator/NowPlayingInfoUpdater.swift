@@ -15,11 +15,11 @@ public class NowPlayingInfoUpdater {
   public var timebase: ControlPanelTimebase
   internal var publication: Publication
   internal var lastReportedChapterNo: Int?
-  private var coverSub: Set<AnyCancellable> = []
+  private var coverSub: AnyCancellable?
   /// Targets this updater added, so it removes only its own and not another session's.
   internal private(set) var commandTargets: [(command: MPRemoteCommand, token: Any)] = []
-  /// Setup runs from async playback calls and clearing from the main thread.
-  private let commandTargetsLock = NSLock()
+  /// Set by `dispose()`: a play that resumes after it must not register anything again.
+  private var isDisposed = false
 
   lazy var fallbackChapterTitle: LocalizedString = LocalizedString.localized([
     "en": "Chapter",
@@ -51,7 +51,9 @@ public class NowPlayingInfoUpdater {
     }
   }
 
+  @MainActor
   public func setupNowPlayingInfo() {
+    guard !isDisposed else { return }
     let nowPlaying = NowPlayingInfo.shared
 
     // Initial publication metadata.
@@ -62,12 +64,10 @@ public class NowPlayingInfoUpdater {
     )
 
     // Update the artwork once cover is loaded. Replaces the sink from an earlier call.
-    coverSub.removeAll()
-    $cover
+    coverSub = $cover
       .sink { cover in
         nowPlaying.media?.artwork = cover
       }
-      .store(in: &coverSub)
   }
 
   public func updatePlaybackFromInfo(_ info: MediaPlaybackInfo, withSpeedSetting speed: Double?) {
@@ -90,15 +90,18 @@ public class NowPlayingInfoUpdater {
     )
   }
 
+  @MainActor
   public func clearNowPlaying() {
     NowPlayingInfo.shared.clear()
-    coverSub.removeAll()
+    coverSub = nil
   }
 
-  /// For dispose only: TTS reports stopped late, after a new play may have set up its targets.
-  public func removeCommandCenterControls() {
-    commandTargetsLock.lock()
-    defer { commandTargetsLock.unlock() }
+  /// Removes the targets for good. Not on TTS stopped: it arrives late, after a new play may
+  /// have set up its targets.
+  @MainActor
+  public func dispose() {
+    isDisposed = true
+    clearNowPlaying()
     removeCommandTargets()
   }
 
@@ -190,15 +193,15 @@ public class NowPlayingInfoUpdater {
   // MARK: Control Center
 
   /// Replaces the targets from an earlier call, so calling it again does not run a press twice.
+  @MainActor
   public func setupCommandCenterControls(
     preferredIntervals: [Double],
     skipTrackEnabled: Bool = false,
     seekToEnabled: Bool = false,
     timebasedNavigator: FlutterTimebasedNavigator? = nil)
   {
+    guard !isDisposed else { return }
     let rcc = MPRemoteCommandCenter.shared()
-    commandTargetsLock.lock()
-    defer { commandTargetsLock.unlock() }
     removeCommandTargets()
 
     func on(_ command: MPRemoteCommand, _ block: @escaping (FlutterTimebasedNavigator, MPRemoteCommandEvent) -> Void) {

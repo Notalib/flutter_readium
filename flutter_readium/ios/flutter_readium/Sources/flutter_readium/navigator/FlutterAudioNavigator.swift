@@ -135,8 +135,7 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
     }
     self.listener = nil
     self.subscriptions.forEach { $0.cancel() }
-    _nowPlayingUpdater.clearNowPlaying()
-    _nowPlayingUpdater.removeCommandCenterControls()
+    _nowPlayingUpdater.dispose()
   }
 
   public func play(fromLocator: Locator?) async -> Void {
