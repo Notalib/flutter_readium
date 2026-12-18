@@ -94,7 +94,7 @@ scope.addEventListener("fetch", (evt) => {
   if (!match) return;
   // Archive HTML runs on the app's origin, so an entry must not replace the app page.
   // The navigator loads entries in iframes, which stay allowed.
-  if (request.headers.get("sec-fetch-dest") === "document") {
+  if (request.destination === "document") {
     evt.respondWith(Promise.resolve(forbiddenNavigation()));
     return;
   }
