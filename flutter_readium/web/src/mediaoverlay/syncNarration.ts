@@ -270,12 +270,13 @@ export function textLocatorToAudioLocator(
       normalizeHref(item.audioHref) === targetHrefNormalized
     );
     // Audio files narrating one resource can restart their clocks, so one time exists in several
-    // files. An anchor whose timed cues all use one audio file picks that file (ADR 0001).
-    const anchoredItems = targetId
-      ? hrefMatches.filter((item) => item.textId === targetId && item.audioStart !== null)
-      : [];
-    const anchoredFiles = new Set(anchoredItems.map((item) => normalizeHref(item.audioHref)));
-    match = (anchoredFiles.size === 1 ? anchoredItems[0] : undefined) ??
+    // files. An anchor whose cues all use one audio file picks a timed cue there (ADR 0001).
+    // Files are compared by raw href, as on native: a query can name a separate file.
+    const anchoredItems = targetId ? hrefMatches.filter((item) => item.textId === targetId) : [];
+    const anchoredFiles = new Set(anchoredItems.map((item) => item.audioHref));
+    match = (anchoredFiles.size === 1
+      ? anchoredItems.find((item) => item.audioStart !== null)
+      : undefined) ??
       resourceItems.find((item) => _isSyncTimeInRange(item, requestedTime)) ??
       resourceItems.find((item) => item.audioStart !== null && item.audioStart > requestedTime);
     if (!match) return undefined;

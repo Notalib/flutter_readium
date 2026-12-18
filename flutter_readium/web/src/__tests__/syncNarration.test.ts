@@ -706,6 +706,25 @@ describe("restoring narration across audio files that share one resource", () =>
     expect(mapped?.locations.fragments).toEqual(["t=4"]);
   });
 
+  it("counts an untimed cue when deciding whether the anchor names one audio file", () => {
+    const mixed = [
+      makeItem({textHref: "chapter.xhtml", textId: "p", audioHref: "a.mp3", audioStart: null, audioEnd: null}),
+      makeItem({textHref: "chapter.xhtml", textId: "p", audioHref: "b.mp3", audioStart: 10, audioEnd: 15}),
+      makeItem({textHref: "chapter.xhtml", textId: "q", audioHref: "c.mp3", audioStart: 0, audioEnd: 5}),
+    ];
+    const locator = new Locator({href: "chapter.xhtml", type: "text/html", locations: new LocatorLocations({fragments: ["p", "t=4"]})});
+    expect(textLocatorToAudioLocator(mixed, locator, false, true)?.href).toBe("c.mp3");
+  });
+
+  it("treats audio hrefs that differ only by query as separate files", () => {
+    const parts = [
+      makeItem({textHref: "chapter.xhtml", textId: "p", audioHref: "audio.mp3?part=1", audioStart: 0, audioEnd: 5}),
+      makeItem({textHref: "chapter.xhtml", textId: "p", audioHref: "audio.mp3?part=2", audioStart: 5, audioEnd: 10}),
+    ];
+    const locator = new Locator({href: "chapter.xhtml", type: "text/html", locations: new LocatorLocations({fragments: ["p", "t=7"]})});
+    expect(textLocatorToAudioLocator(parts, locator, false, true)?.href).toBe("audio.mp3?part=2");
+  });
+
   it("does not treat an empty id as an anchor", () => {
     const withEmptyId = [
       makeItem({textHref: "chapter.xhtml", textId: "x", audioHref: "a.mp3", audioStart: 0, audioEnd: 5}),
