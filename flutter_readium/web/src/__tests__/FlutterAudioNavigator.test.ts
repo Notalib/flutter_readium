@@ -459,6 +459,13 @@ describe("seekAudioAndResume", () => {
     expect(nav.calls).toEqual([]);
   });
 
+  it("pauses when already at target, playing and not resuming, as a seek would", async () => {
+    // audioEnable passes false: playing audio must stop whether or not the target is where it is.
+    const nav = recordingNav({ isPlaying: true, currentHref: "chap1.mp3", currentTime: 5 });
+    await seekAudioAndResume(nav, loc(), false);
+    expect(nav.calls).toEqual(["pause"]);
+  });
+
   it("still seeks when the target time differs beyond the epsilon", async () => {
     const nav = recordingNav({ isPlaying: true, currentHref: "chap1.mp3", currentTime: 4 });
     await seekAudioAndResume(nav, loc(), true);
