@@ -353,11 +353,12 @@ export function findItemByAudioTime(
   timeSecs: number,
   useSyncNarrationLookup = false
 ): SyncNarrationItem | undefined {
-  // Normalise hrefs for comparison (strip leading slash / URL prefix if any).
-  const normHref = normalizeHref(audioHref);
+  // Keep the query: it can name a separate audio file, as in the text-to-audio lookup and on native.
+  const audioKey = (href: string) => href.replace(/^\//, "").split("#")[0];
+  const normHref = audioKey(audioHref);
 
   for (const item of items) {
-    if (normalizeHref(item.audioHref) !== normHref) continue;
+    if (audioKey(item.audioHref) !== normHref) continue;
     const start = item.audioStart ?? 0;
     const end = item.audioEnd;
     if (useSyncNarrationLookup

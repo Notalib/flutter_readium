@@ -725,6 +725,17 @@ describe("restoring narration across audio files that share one resource", () =>
     expect(textLocatorToAudioLocator(parts, locator, false, true)?.href).toBe("audio.mp3?part=2");
   });
 
+  it("round-trips an anchor through audio files that differ only by query", () => {
+    const parts = [
+      makeItem({textHref: "chapter.xhtml", textId: "p1", audioHref: "audio.mp3?part=1", audioStart: 0, audioEnd: 10}),
+      makeItem({textHref: "chapter.xhtml", textId: "p2", audioHref: "audio.mp3?part=2", audioStart: 0, audioEnd: 10}),
+    ];
+    const locator = new Locator({href: "chapter.xhtml", type: "text/html", locations: new LocatorLocations({fragments: ["p2", "t=4"]})});
+    const audio = textLocatorToAudioLocator(parts, locator, false, true);
+    expect(audio?.href).toBe("audio.mp3?part=2");
+    expect(findItemByAudioTime(parts, audio!.href, 4, true)?.textId).toBe("p2");
+  });
+
   it("does not treat an empty id as an anchor", () => {
     const withEmptyId = [
       makeItem({textHref: "chapter.xhtml", textId: "x", audioHref: "a.mp3", audioStart: 0, audioEnd: 5}),
