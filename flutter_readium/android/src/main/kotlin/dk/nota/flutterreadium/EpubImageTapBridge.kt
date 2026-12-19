@@ -20,29 +20,31 @@ private const val TAG = "EpubImageTapBridge"
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class EpubImageTapBridge {
+    /** Returns true when the app handles the tap, so it must not also turn the page or toggle the controls. */
     @JavascriptInterface
-    fun onImageTapped(json: String) {
+    fun onImageTapped(json: String): Boolean {
         val publication =
             ReadiumReader.currentPublication ?: run {
                 PluginLog.w(TAG, "::onImageTapped. No publication available.")
-                return
+                return false
             }
-        val channel =
-            ReadiumReader.currentReaderWidget?.channel ?: run {
-                PluginLog.w(TAG, "::onImageTapped. No reader channel available.")
-                return
+        val widget =
+            ReadiumReader.currentReaderWidget ?: run {
+                PluginLog.w(TAG, "::onImageTapped. No reader widget available.")
+                return false
             }
-        try {
+        if (!widget.handlesImageTaps) return false
+        return try {
             val data = JSONObject(json)
             if (publication.suppressesImageTapEvents(data)) {
                 PluginLog.d(TAG, "::onImageTapped. Suppressed for publication/content type.")
-                return
+                return false
             }
             val srcUrl = data.optString("srcUrl")
             val href =
                 resolvePublicationHref(srcUrl) ?: run {
                     PluginLog.w(TAG, "::onImageTapped. Could not resolve href for srcUrl=$srcUrl")
-                    return
+                    return false
                 }
 
             val result =
@@ -59,9 +61,11 @@ class EpubImageTapBridge {
                 }
 
             PluginLog.d(TAG, "::onImageTapped href=$href")
-            channel.onImageTapped(result.toString())
+            widget.channel.onImageTapped(result.toString())
+            true
         } catch (e: Exception) {
             PluginLog.w(TAG, "::onImageTapped. Failed to process event: $e")
+            false
         }
     }
 

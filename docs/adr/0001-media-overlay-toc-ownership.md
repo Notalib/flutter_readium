@@ -1,7 +1,7 @@
 # ADR 0001: Media-overlay ToC ownership and navigation
 
 - **Status:** Accepted
-- **Date:** 2026-10-13; amended 2026-10-21
+- **Date:** 2026-10-13; amended 2026-10-21 and 2026-12-11
 - **Scope:** Sync Narration on iOS, Android, and web; XHTML boundary ownership for Guided Navigation text cues
 - **Implementation and evidence:** [Native plan](../plans/native-media-overlay-toc-context.md), [web plan](../plans/web-media-overlay-toc-context.md), [regression record](../plans/media-overlay-adr-regressions.md)
 
@@ -43,11 +43,14 @@ An element without narrated descendants does not acquire ownership merely becaus
 
 For Sync Narration, resolve requests in this order:
 
-1. Explicit audio time, preserving its offset.
-2. Exact cue identity.
-3. Assigned ToC reference, selecting its first owned cue.
-4. A known XHTML element: select the first cue at or after the element in document order, including descendants and later siblings. If no cue follows in that resource, return no audio match.
-5. Existing resource/progression fallback, only where permitted.
+1. Exact cue identity whose cues all use one audio file, preserving any explicit audio time offset in that file.
+2. Explicit audio time, preserving its offset.
+3. Exact cue identity.
+4. Assigned ToC reference, selecting its first owned cue.
+5. A known XHTML element: select the first cue at or after the element in document order, including descendants and later siblings. If no cue follows in that resource, return no audio match.
+6. Existing resource/progression fallback, only where permitted.
+
+Several audio files can narrate one XHTML resource and restart their clocks, so the same time exists in more than one file. A time alone cannot pick the file; a cue identity in exactly one file can. An empty identity is not an anchor. A cue identity found in several audio files leaves the choice to the time.
 
 Always match resource plus fragment together. Repeated anchor names in different resources must not match each other. Inspect each cue's resource even when a narration list begins in another file.
 
@@ -76,7 +79,9 @@ The locator API does not distinguish a ToC selection from a tap that produces th
 | Same fragment in different resources | Match the full resource and fragment |
 | Empty or invalid narration | No fabricated cue or owner |
 | Node has audio and children | Emit its cue first, then its children |
-| Explicit time or fragmentless locator | Preserve time priority or existing resource/progression behavior |
+| Explicit time with a cue identity in one audio file | That file at the explicit time, even outside the cue's range |
+| Explicit time with a cue identity in several audio files | Time priority |
+| Explicit time without a cue identity, or fragmentless locator | Preserve time priority or existing resource/progression behavior |
 
 ## Consequences and limits
 

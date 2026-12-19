@@ -58,6 +58,18 @@ final class ReaderInputTests: XCTestCase {
     withExtendedLifetime(adapter) {}
   }
 
+  func testReaderConsumesImageTapsOnlyWhenDartHandlesThem() async throws {
+    let image = ImageContentElement(
+      locator: Locator(href: URL(string: "chapter.xhtml")!, mediaType: .xhtml),
+      embeddedLink: Link(href: "image.png", mediaType: .png))
+    try await withReader { reader in
+      XCTAssertFalse(reader.onImageTapped(image: image, frame: nil))
+    }
+    try await withReader(arguments: ["handlesImageTaps": true]) { reader in
+      XCTAssertTrue(reader.onImageTapped(image: image, frame: nil))
+    }
+  }
+
   func testStopClearsCueHeldDuringFailedNavigation() async throws {
     try await withReader { reader in
       reader.beginUserNavigation()
@@ -94,18 +106,22 @@ final class ReaderInputTests: XCTestCase {
     Locator(href: URL(string: "chapter.xhtml")!, mediaType: .xhtml, locations: .init(fragments: ["cue"]))
   }
 
-  private func withReader(_ body: (EPUBReaderView) async throws -> Void) async throws {
+  private func withReader(
+    arguments: [String: Any?] = [:], _ body: (EPUBReaderView) async throws -> Void
+  ) async throws {
     let registrar = try XCTUnwrap(FlutterReadiumPlugin.registrar)
     let previous = FlutterReadiumPlugin.instance
     let plugin = FlutterReadiumPlugin()
-    plugin.currentPublication = inputTestPublication()
+    let publication = inputTestPublication()
+    plugin.currentPublication = publication
     FlutterReadiumPlugin.instance = plugin
     defer { FlutterReadiumPlugin.instance = previous }
     let viewIdentifier = Self.nextViewIdentifier
     Self.nextViewIdentifier += 1
     let reader = EPUBReaderView(
       frame: CGRect(x: 0, y: 0, width: 400, height: 800), viewIdentifier: viewIdentifier,
-      arguments: ["pubIdentifier": "input-test"], registrar: registrar)
+      arguments: arguments.merging(["pubIdentifier": "input-test"]) { $1 }, registrar: registrar,
+      publication: publication)
     defer {
       reader.channel.setMethodCallHandler(nil)
       reader.readiumViewController.delegate = nil

@@ -31,6 +31,9 @@ public class EPUBReaderView: NSObject, FlutterPlatformView, ReadiumReaderView, E
   private var hasSentReady = false
   var isJumpingToLocator = false
   private var lastHrefLocation: String?
+  /// Each location change enriches its locator with a JS round-trip before emitting. A slow
+  /// round-trip can finish after a later change, so only the newest one may emit. Main thread only.
+  private var pageChangeGeneration = 0
   var isMOActive = false
   var shouldPreventColumnBreaks: Bool { isMOActive && (preferences?.preventMOColumnBreaks ?? true) }
   var preferences: FlutterEPUBPreferences?
@@ -38,6 +41,9 @@ public class EPUBReaderView: NSObject, FlutterPlatformView, ReadiumReaderView, E
   var lastSyncSegmentDuration: TimeInterval?
   let publication: Publication
   private var lastViewport: NavigatorViewport?
+  /// Whether the Dart widget has an `onImageTapped` callback. Without one, image taps must fall
+  /// through to page turns and the controls.
+  private let handlesImageTaps: Bool
 
   /// Runtime narration-sync flag: true = reader follows audio cues (default),
   /// false = manual mode (user took control; audio keeps playing, visual stays put).
@@ -94,12 +100,12 @@ public class EPUBReaderView: NSObject, FlutterPlatformView, ReadiumReaderView, E
     frame: CGRect,
     viewIdentifier viewId: Int64,
     arguments args: Any?,
-    registrar: FlutterPluginRegistrar
+    registrar: FlutterPluginRegistrar,
+    publication: Publication
   ) {
     Log.reader.info("init")
     let creationParams = args as! Dictionary<String, Any?>
 
-    let publication = FlutterReadiumPlugin.instance!.getCurrentPublication()!
     self.publication = publication
     self.publicationIdentifier = publication.metadata.identifier
 
@@ -128,6 +134,7 @@ public class EPUBReaderView: NSObject, FlutterPlatformView, ReadiumReaderView, E
     let preloadPreviousPositionCount = creationParams["preloadPreviousPositionCount"] as? Int ?? 2
     let preloadNextPositionCount = creationParams["preloadNextPositionCount"] as? Int ?? 6
     let disablePageTurnsWhileScrolling = creationParams["disablePageTurnsWhileScrolling"] as? Bool ?? false
+    self.handlesImageTaps = creationParams["handlesImageTaps"] as? Bool ?? false
     Log.reader.debug("publication = \(publication)")
 
     channel = ReadiumReaderChannel(
@@ -166,6 +173,7 @@ public class EPUBReaderView: NSObject, FlutterPlatformView, ReadiumReaderView, E
     // NOTE: Use experimentalPositioning. It places highlights on z-index -1 behind text, instead of on top.
     var decorationTemplates = HTMLDecorationTemplate.defaultTemplates(alpha: 1.0, experimentalPositioning: true)
     decorationTemplates[Decoration.Style.Id("spotlight")] = EPUBReaderView.spotlightDecorationTemplate()
+    decorationTemplates[.marginMarker] = EPUBReaderView.marginMarkerDecorationTemplate()
     config.decorationTemplates = decorationTemplates
 
     // TODO: This is a PoC for adding custom editing actions, like user highlights. It should be configurable from Flutter.
@@ -425,7 +433,8 @@ public class EPUBReaderView: NSObject, FlutterPlatformView, ReadiumReaderView, E
 
   /// Called when the user taps an image element inside an EPUB resource.
   /// Forwards the event to the Flutter channel as an `onImageTapped` call.
-  private func onImageTapped(image: ImageContentElement, frame: CGRect?) -> Bool {
+  func onImageTapped(image: ImageContentElement, frame: CGRect?) -> Bool {
+    guard handlesImageTaps else { return false }
     if suppressesImageTapEvent(image: image) {
       Log.reader.debug("onImageTapped: suppressed for publication/content type")
       return false
@@ -459,6 +468,8 @@ public class EPUBReaderView: NSObject, FlutterPlatformView, ReadiumReaderView, E
 
   private func emitOnPageChanged(locator: Locator) -> Void {
     Log.reader.debug("emitOnPageChanged, locator: \(locator)")
+    pageChangeGeneration += 1
+    let generation = pageChangeGeneration
 
     Task.detached(priority: .high) { [locator] in
       /// Enrich Locator with PageInformation and ToC — bounded, because upstream's
@@ -470,7 +481,7 @@ public class EPUBReaderView: NSObject, FlutterPlatformView, ReadiumReaderView, E
           resultLocator.locations.otherLocations.merge(pageInfo.otherLocations, uniquingKeysWith: { lhs, rhs in lhs })
         }
         if let tocLink = try? await FlutterReadiumPlugin.instance?.currentTocLinkFromLocator(resultLocator) {
-          resultLocator.title = tocLink.title
+          resultLocator.title = tocLink.title ?? resultLocator.title
           resultLocator.locations.otherLocations["tocHref"] = .string(tocLink.href)
         }
         return resultLocator
@@ -483,6 +494,10 @@ public class EPUBReaderView: NSObject, FlutterPlatformView, ReadiumReaderView, E
       /// Immutable ref, so that we can use it on the main thread
       let finalLocator = enriched ?? locator
       await MainActor.run() {
+        guard generation == self.pageChangeGeneration else {
+          Log.reader.debug("emitOnPageChanged: dropped stale \(finalLocator.href), a newer location arrived")
+          return
+        }
         self.channel.onPageChanged(locator: finalLocator)
         do {
           FlutterReadiumPlugin.instance?.textLocatorStreamHandler?.sendEvent(try finalLocator.jsonString())

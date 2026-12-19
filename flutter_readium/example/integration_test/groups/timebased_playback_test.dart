@@ -1,3 +1,9 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
 import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_readium/flutter_readium.dart';
@@ -30,6 +36,105 @@ void main() {
       },
     );
 
+    testWidgets(
+      'EPUB TTS plays the audio of an external engine utterance by utterance',
+      skip: kIsWeb,
+      (_) async {
+        final path = harness.fixturePath(
+          FixtureKeys.reflowableEpub,
+          reason: 'Fixture ${FixtureKeys.reflowableEpub} missing from asset bundle',
+        );
+        final tone = await _writeToneWav();
+        final utterances = <String>[];
+        final twoUtterances = Completer<void>();
+        await harness.readium.ttsSetExternalEngine((request) async {
+          utterances.add(request.text);
+          if (utterances.length >= 2 && !twoUtterances.isCompleted) twoUtterances.complete();
+          return tone.path;
+        });
+        addTearDown(() => harness.readium.ttsSetExternalEngine(null));
+
+        await timedPhase('TTS openPublication', () => harness.readium.openPublication(path));
+        await timedPhase('TTS enable', () => harness.readium.ttsEnable(TTSPreferences(speed: 1.0)));
+        await timedPhase('TTS play', () => harness.readium.play(null));
+        await timedPhase(
+          'second utterance',
+          () => twoUtterances.future.timeout(
+            const Duration(seconds: 60),
+            onTimeout: () => fail('The external engine was asked for ${utterances.length} utterance(s), expected 2'),
+          ),
+          timeout: const Duration(seconds: 61),
+        );
+        await timedPhase('TTS pause', harness.readium.pause);
+
+        expect(utterances.every((text) => text.trim().isNotEmpty), isTrue);
+      },
+    );
+
+    testWidgets(
+      'EPUB TTS keeps the external engine for the whole session',
+      skip: kIsWeb,
+      (_) async {
+        final path = harness.fixturePath(
+          FixtureKeys.reflowableEpub,
+          reason: 'Fixture ${FixtureKeys.reflowableEpub} missing from asset bundle',
+        );
+        final tone = await _writeToneWav();
+        final utterances = <String>[];
+        final states = <ReadiumTimebasedState>[];
+        final errors = <Object>[];
+        final stateSub = harness.readium.onTimebasedPlayerStateChanged.listen(states.add);
+        addTearDown(stateSub.cancel);
+        final errorSub = harness.readium.onErrorEvent.listen(errors.add);
+        addTearDown(errorSub.cancel);
+
+        Future<void> waitForUtterances(int count, String what) => waitUntil(
+          () => utterances.length >= count,
+          timeout: const Duration(seconds: 30),
+          reason: 'No new utterances $what',
+        );
+
+        final voicesBefore = await harness.readium.ttsGetAvailableVoices();
+
+        await harness.readium.ttsSetExternalEngine((request) async {
+          utterances.add(request.text);
+          return tone.path;
+        });
+        addTearDown(() => harness.readium.ttsSetExternalEngine(null));
+
+        await harness.readium.openPublication(path);
+        await harness.readium.ttsEnable(TTSPreferences(speed: 1.0));
+        await harness.readium.play(null);
+        await waitForUtterances(2, 'after play');
+        await waitUntil(
+          () => states.any((s) => s.currentLocator != null),
+          timeout: const Duration(seconds: 30),
+          reason: 'No playback state with a locator',
+        );
+        final locator = states.firstWhere((s) => s.currentLocator != null).currentLocator!;
+
+        expect(await harness.readium.ttsGetAvailableVoices(), isEmpty, reason: 'voices during external session');
+
+        await harness.readium.ttsSetExternalEngine(null);
+        var count = utterances.length;
+        await waitForUtterances(count + 2, 'after removing the engine');
+
+        await harness.readium.play(locator);
+        count = utterances.length;
+        await waitForUtterances(count + 2, 'after seeking');
+        expect(errors, isEmpty);
+
+        await harness.readium.ttsEnable(TTSPreferences(speed: 1.0));
+        count = utterances.length;
+        final voicesAfter = await harness.readium.ttsGetAvailableVoices();
+        await harness.readium.play(null);
+        await Future<void>.delayed(const Duration(seconds: 3));
+        expect(utterances.length, count, reason: 'platform engine should have taken over');
+        expect(voicesAfter.length, voicesBefore.length);
+        await harness.readium.pause();
+      },
+    );
+
     testWidgets('media-overlay WebPub opens and plays audio on native', (_) async {
       final path = harness.fixturePath(
         FixtureKeys.overlayWebpub,
@@ -48,6 +153,59 @@ void main() {
         );
       }
     });
+
+    // Both fixtures narrate the page-3 break as the last cue of 38533-0003; page 4 starts in 38533-0005.
+    for (final fixture in [FixtureKeys.overlayWebpub, FixtureKeys.guidedNav]) {
+      testWidgets('narration locators carry the physical page ($fixture)', skip: kIsWeb, (tester) async {
+        final path = harness.fixturePath(fixture, reason: 'Fixture $fixture missing from asset bundle');
+        await harness.readium.openPublication(path);
+        final states = <ReadiumTimebasedState>[];
+        final sub = harness.readium.onTimebasedPlayerStateChanged.listen(states.add);
+        addTearDown(sub.cancel);
+        await harness.readium
+            .audioEnable(prefs: AudioPreferences(speed: 1.0))
+            .timeout(
+              const Duration(seconds: 30),
+              onTimeout: () => fail('audioEnable did not complete within 30 seconds'),
+            );
+
+        Future<String?> pageAt(String href, String id) async {
+          states.clear();
+          final navigated = await harness.readium.goToLocator(
+            Locator(
+              href: href,
+              type: 'application/xhtml+xml',
+              locations: Locations(cssSelector: '#$id'),
+            ),
+          );
+          expect(navigated, isTrue, reason: 'goToLocator should find the cue $href#$id');
+          // goToLocator first publishes the requested locator; wait for the player's own, which has a time fragment.
+          bool atCue(ReadiumTimebasedState state) =>
+              state.currentLocator?.locations?.cssSelector == '#$id' &&
+              state.currentLocator?.locations?.timeFragment != null;
+          await waitWithPump(
+            tester,
+            () => states.any(atCue),
+            timeout: const Duration(seconds: 30),
+            reason: 'No timebased state reached $href#$id',
+            diagnostics: () => 'states=${states.map((s) => s.currentLocator?.locations).toList()}',
+          );
+          return states.lastWhere(atCue).currentLocator?.locations?.physicalPage;
+        }
+
+        expect(
+          await pageAt('38533-0003-generic.xhtml', 'uwlh00022'),
+          isNull,
+          reason: 'No page break precedes this cue',
+        );
+        expect(await pageAt('38533-0003-generic.xhtml', 'uwlh00025'), '3', reason: 'The page-3 break sets the page');
+        expect(
+          await pageAt('38533-0004-generic.xhtml', 'uwlh00026'),
+          '3',
+          reason: 'The page carries into the next resource',
+        );
+      });
+    }
 
     testWidgets(
       'ToC section navigates to its first narrated child',
@@ -139,13 +297,21 @@ void main() {
           reason: 'Reader did not seek to the later cue in the same section',
         );
         states.clear();
-        await harness.readium.goToLocator(
+        final unknownAnchorNavigated = await harness.readium.goToLocator(
           Locator(
             href: '38533-0002-generic.xhtml',
             type: 'application/xhtml+xml',
             locations: const Locations(cssSelector: '#unknown-anchor'),
           ),
         );
+        // Web still reports true for every jump (#370).
+        if (!kIsWeb) {
+          expect(
+            unknownAnchorNavigated,
+            isFalse,
+            reason: 'An anchor without narration audio must report a failed jump',
+          );
+        }
         await harness.readium.play(null);
         await waitWithPump(
           tester,
@@ -659,6 +825,73 @@ void main() {
           await harness.readium.pause();
         });
 
+        // Regression: a paused goToLocator published the requested locator as given. One built
+        // from a ToC link has only `t=`, so the state lacked progression until playback resumed.
+        testWidgets('paused goToLocator publishes a locator with progressions', (_) async {
+          final path = harness.fixturePath(
+            FixtureKeys.audiobook,
+            reason: 'Fixture ${FixtureKeys.audiobook} missing from asset bundle',
+          );
+          final pub = await harness.readium.openPublication(path);
+          expect(pub.readingOrder.length, greaterThanOrEqualTo(2));
+
+          final states = <ReadiumTimebasedState>[];
+          final sub = harness.readium.onTimebasedPlayerStateChanged.listen(states.add);
+          addTearDown(sub.cancel);
+
+          await harness.readium.audioEnable(prefs: AudioPreferences(speed: 1.0));
+          // Play, then pause, as a reader does before skipping a chapter.
+          await harness.readium.play(null);
+          await waitUntil(
+            () => states.any(
+              (s) => s.state == TimebasedState.playing && (s.currentOffset ?? Duration.zero) > Duration.zero,
+            ),
+            timeout: const Duration(seconds: 10),
+            reason: 'Never reached playing state',
+          );
+          await harness.readium.pause();
+          await waitUntil(
+            () => states.last.state == TimebasedState.paused,
+            timeout: const Duration(seconds: 10),
+            reason: 'pause() did not produce a paused state',
+          );
+
+          final secondLink = pub.readingOrder[1];
+          final navigated = await harness.readium.goToLocator(
+            Locator(
+              href: secondLink.href,
+              type: secondLink.type ?? 'audio/mpeg',
+              locations: const Locations(position: 2, fragments: ['t=0']),
+            ),
+          );
+          expect(navigated, isTrue);
+
+          await waitUntil(
+            () => states.any(
+              (state) =>
+                  state.state == TimebasedState.paused &&
+                  state.currentLocator?.href == secondLink.href &&
+                  state.currentLocator?.locations?.progression != null,
+            ),
+            timeout: const Duration(seconds: 10),
+            reason: 'Never reported the second track paused with a progression',
+          );
+
+          // The player's own locator arrives once the track loads; every state before that is
+          // what an app reads for a bookmark made right after the skip.
+          final incomplete = states
+              .map((state) => state.currentLocator)
+              .where(
+                (locator) =>
+                    locator?.href == secondLink.href &&
+                    (locator?.locations?.progression == null ||
+                        locator?.locations?.totalProgression == null ||
+                        locator?.locations?.tocHref == null),
+              )
+              .toList();
+          expect(incomplete, isEmpty, reason: 'States after goToLocator lacked progression or tocHref');
+        });
+
         testWidgets('pause and backward seek do not trigger false stall recovery', (_) async {
           await harness.readium.setAudioRecoveryPolicy(
             const AudioRecoveryPolicy(
@@ -921,6 +1154,88 @@ void main() {
 
           await harness.readium.pause();
         });
+
+        testWidgets(
+          'Narration restores saved positions across audio files sharing XHTML',
+          (tester) async {
+            final path = harness.fixturePath(FixtureKeys.multiAudioResume);
+            final states = <ReadiumTimebasedState>[];
+            final sub = harness.readium.onTimebasedPlayerStateChanged.listen(states.add);
+            addTearDown(sub.cancel);
+
+            Future<({Locator locator, Duration offset})> pauseAtTextPosition({String? selector}) async {
+              await waitWithPump(
+                tester,
+                () =>
+                    states.isNotEmpty &&
+                    states.last.state == TimebasedState.playing &&
+                    states.last.currentLocator?.href.endsWith('chapter.xhtml') == true &&
+                    states.last.currentLocator?.locations?.cssSelector != null &&
+                    (selector == null || states.last.currentLocator?.locations?.cssSelector == selector) &&
+                    states.last.currentOffset != null,
+                timeout: const Duration(seconds: 30),
+                reason: 'Narration did not report a playing text position',
+                diagnostics: () => 'states=${states.map((state) => state.toJson()).toList()}',
+              );
+              final state = states.last;
+              await harness.readium.pause();
+              return (locator: state.currentLocator!, offset: state.currentOffset!);
+            }
+
+            await harness.readium.openPublication(path);
+            await harness.readium.audioEnable(prefs: AudioPreferences(speed: 1.0));
+            await harness.readium.play(null);
+            await pauseAtTextPosition(selector: '#first');
+
+            for (final track in ['second', 'third']) {
+              states.clear();
+              // Set up the bookmark with an audio URI so this seek does not use text restoration.
+              expect(
+                await harness.readium.goToLocator(
+                  Locator(
+                    href: '$track.mp3',
+                    type: 'audio/mpeg',
+                    locations: const Locations(fragments: ['t=4']),
+                  ),
+                ),
+                isTrue,
+              );
+              await harness.readium.play(null);
+              final original = await pauseAtTextPosition(selector: '#$track');
+              expect(
+                original.locator.locations?.cssSelector,
+                '#$track',
+                reason: 'Bookmark setup selected the wrong track',
+              );
+              expect(original.locator.locations?.timeFragment, isNotNull);
+              expect(original.locator.locations?.progression, isNotNull);
+              var bookmark = jsonEncode(original.locator.toJson());
+
+              for (var cycle = 1; cycle <= 3; cycle++) {
+                await harness.readium.closePublication();
+                states.clear();
+                final saved = Locator.fromJson(jsonDecode(bookmark) as Map<String, dynamic>)!;
+                await harness.readium.openPublication(path);
+                await harness.readium.audioEnable(prefs: AudioPreferences(speed: 1.0), fromLocator: saved);
+                await harness.readium.play(null);
+                final restored = await pauseAtTextPosition();
+
+                expect(
+                  restored.locator.locations?.cssSelector,
+                  '#$track',
+                  reason: 'Reopen $cycle restored the wrong audio track for the shared XHTML resource',
+                );
+                expect(
+                  restored.offset,
+                  greaterThanOrEqualTo(original.offset - const Duration(milliseconds: 500)),
+                  reason:
+                      'Reopen $cycle moved backward from the original position for $track: ${original.offset} -> ${restored.offset}',
+                );
+                bookmark = jsonEncode(restored.locator.toJson());
+              }
+            }
+          },
+        );
 
         // Exercises the media-overlay goToLocator path end to end: a paused cross-chapter jump
         // routes through seek(toLocator:) -> goBounded (the timeout-bounded wrapper that also
@@ -1192,3 +1507,34 @@ String _chapterFile(String href) => href.split('#').first.split('?').first.split
 /// CI can take longer than their short stall timeouts to start cold playback, which is a real stall.
 Iterable<ReadiumError> _retriesAfter(List<ReadiumError> errors, int skip) =>
     errors.skip(skip).where((error) => error.codeEnum == ReadiumErrorCode.audioStreamRetry);
+
+/// Writes a short 440 Hz tone, played by the external engine test for every utterance.
+Future<File> _writeToneWav() async {
+  const sampleRate = 22050;
+  const samples = sampleRate ~/ 4;
+  final data = ByteData(44 + samples * 2);
+  void ascii(int offset, String value) {
+    for (var i = 0; i < value.length; i++) {
+      data.setUint8(offset + i, value.codeUnitAt(i));
+    }
+  }
+
+  ascii(0, 'RIFF');
+  data.setUint32(4, 36 + samples * 2, Endian.little);
+  ascii(8, 'WAVE');
+  ascii(12, 'fmt ');
+  data.setUint32(16, 16, Endian.little);
+  data.setUint16(20, 1, Endian.little);
+  data.setUint16(22, 1, Endian.little);
+  data.setUint32(24, sampleRate, Endian.little);
+  data.setUint32(28, sampleRate * 2, Endian.little);
+  data.setUint16(32, 2, Endian.little);
+  data.setUint16(34, 16, Endian.little);
+  ascii(36, 'data');
+  data.setUint32(40, samples * 2, Endian.little);
+  for (var i = 0; i < samples; i++) {
+    data.setInt16(44 + i * 2, (sin(2 * pi * 440 * i / sampleRate) * 8000).round(), Endian.little);
+  }
+  final file = File('${Directory.systemTemp.path}/external_tts_tone.wav');
+  return file.writeAsBytes(data.buffer.asUint8List());
+}

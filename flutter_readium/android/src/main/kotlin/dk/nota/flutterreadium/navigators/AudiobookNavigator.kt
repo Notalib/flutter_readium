@@ -491,8 +491,32 @@ open class AudiobookNavigator(
         }
     }
 
-    @OptIn(InternalReadiumApi::class)
     override suspend fun goToLocator(locator: Locator) {
+        skipToLocator(locator)
+    }
+
+    /**
+     * Seeks like [goToLocator], then returns upstream's locator at the landed position, or null
+     * if the seek did not land. Upstream derives `currentLocator` from playback asynchronously,
+     * so it is awaited, with an extra second because its `t=` is in whole seconds.
+     */
+    @OptIn(InternalReadiumApi::class)
+    suspend fun goToLocatorAndAwaitLocator(locator: Locator): Locator? {
+        val (itemIndex, offset) = skipToLocator(locator) ?: return null
+        val navigator = ensureNavigator()
+        val href = navigator.readingOrder.items[itemIndex].href
+
+        return withTimeoutOrNull(SEEK_SETTLE_TIMEOUT) {
+            navigator.currentLocator.first { current ->
+                val time = current.locations.time ?: return@first false
+                current.href == href && abs((time - offset).inWholeMilliseconds) <= (SEEK_MATCH_TOLERANCE + 1.seconds).inWholeMilliseconds
+            }
+        }
+    }
+
+    /** Returns the reading-order index and offset it landed on, or null if the seek did not land. */
+    @OptIn(InternalReadiumApi::class)
+    private suspend fun skipToLocator(locator: Locator): Pair<Int, Duration>? {
         val navigator = ensureNavigator()
 
         val targetSeek =
@@ -505,7 +529,7 @@ open class AudiobookNavigator(
                 if (itemIndex == null) {
                     PluginLog.e(
                         TAG,
-                        "::goToLocator - ${locator.href} not found in navigator's readingOrder",
+                        "::skipToLocator - ${locator.href} not found in navigator's readingOrder",
                     )
                     return@withMainContext null
                 }
@@ -515,14 +539,14 @@ open class AudiobookNavigator(
                 if (timeOffset == null) {
                     PluginLog.w(
                         TAG,
-                        "::goToLocator - couldn't find timeOffset from starting file over.",
+                        "::skipToLocator - couldn't find timeOffset from starting file over.",
                     )
                 }
 
                 val resolvedOffset = timeOffset ?: Duration.ZERO
                 navigator.skipTo(itemIndex, resolvedOffset)
                 itemIndex to resolvedOffset
-            } ?: return
+            } ?: return null
 
         val (targetItemIndex, targetOffset) = targetSeek
 
@@ -541,9 +565,11 @@ open class AudiobookNavigator(
         if (!didReachTarget) {
             PluginLog.w(
                 TAG,
-                "::goToLocator - timed out waiting for playback index=$targetItemIndex @ $targetOffset after skipTo(${locator.href})",
+                "::skipToLocator - timed out waiting for playback index=$targetItemIndex @ $targetOffset after skipTo(${locator.href})",
             )
+            return null
         }
+        return targetSeek
     }
 
     override suspend fun seekTo(offset: Double) {

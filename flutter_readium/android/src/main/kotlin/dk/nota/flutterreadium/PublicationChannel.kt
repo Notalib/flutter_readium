@@ -4,6 +4,7 @@ package dk.nota.flutterreadium
 
 import dk.nota.flutterreadium.models.TextSearchResult
 import dk.nota.flutterreadium.navigators.AudioRecoveryPolicy
+import dk.nota.flutterreadium.navigators.ExternalTtsBridge
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.CoroutineScope
@@ -170,6 +171,11 @@ internal class PublicationMethodCallHandler : MethodChannel.MethodCallHandler {
                 return ttsEnable(ttsPrefs)
             }
 
+            "ttsSetExternalEngine" -> {
+                ExternalTtsBridge.enabled = arguments as? Boolean ?: false
+                return Try.success(null)
+            }
+
             "ttsSetPreferences" -> {
                 val args = arguments as Map<*, *>?
                 val ttsPrefs =
@@ -258,9 +264,7 @@ internal class PublicationMethodCallHandler : MethodChannel.MethodCallHandler {
                     )
                 }
 
-                ReadiumReader.goToLocator(locator)
-
-                return Try.success(true)
+                return Try.success(ReadiumReader.goToLocator(locator))
             }
 
             "audioEnable" -> {
@@ -523,6 +527,8 @@ internal class PublicationMethodCallHandler : MethodChannel.MethodCallHandler {
      * Get the list of available TTS voices on the device.
      */
     suspend fun ttsGetAvailableVoices(): List<String> {
+        if (ReadiumReader.isExternalTtsActive) return emptyList()
+
         // If no voices are available, return an empty list.
         val androidVoices = ReadiumReader.ttsGetAvailableVoices()
 
