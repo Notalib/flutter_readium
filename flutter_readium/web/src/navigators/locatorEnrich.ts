@@ -1,40 +1,78 @@
-import { Locator, LocatorLocations, Link } from "@readium/shared";
+import { getTime, Locator, LocatorLocations, Link } from "@readium/shared";
+import { VisualNavigatorViewport } from "@readium/navigator";
 
 /**
- * Adds `totalProgression` to the emitted locator. The upstream ts-toolkit
- * navigator never populates this field — `Locator.serialize()` only forwards
- * it when already set — so we compute it from the positions list we already
- * have. Formula matches the upstream Readium positions-service convention:
- *
- *   (position - 1 + progression) / totalPositions
- *
- * `progression` (within-resource) falls back to 0 when undefined, which makes
- * the value coincide with `(position - 1) / totalPositions` for paginated
- * navigators that don't emit a sub-resource progression.
+ * Adds `totalProgression`, which upstream's navigators leave unset. A resource spanning several
+ * positions is interpolated over its span, so the value stays inside the locator's position.
  */
-export function enrichWithTotalProgression(
-  locator: Locator,
-  totalPositions: number
-): Locator {
-  if (totalPositions <= 0) return locator;
+export function enrichWithTotalProgression(locator: Locator, positions: Locator[]): Locator {
+  const total = positions.length;
+  if (total === 0) return locator;
   const position = locator.locations?.position;
   if (position === undefined || position <= 0) return locator;
-  const progression = locator.locations?.progression ?? 0;
-  const raw = (position - 1 + progression) / totalPositions;
+  const progression = locator.locations?.progression;
+  const targetPath = stripFragment(locator.href);
+  const inResource = positions.filter((p) => stripFragment(p.href) === targetPath);
+  const first = inResource[0]?.locations?.position;
+  // Without a progression or the resource in the list, only the position itself is known.
+  const raw =
+    progression == null || first == null
+      ? (position - 1 + (progression ?? 0)) / total
+      : (first - 1 + progression * inResource.length) / total;
   const totalProgression = Math.min(1, Math.max(0, raw));
+  return locator.copyWithLocations({ totalProgression });
+}
+
+/**
+ * Adds a missing `position`, and `title`, from the last `positions` entry in the locator's
+ * resource that starts at or before its `progression`. Upstream's TTS iterator sets neither.
+ */
+export function enrichWithPosition(locator: Locator, positions: Locator[]): Locator {
+  if (locator.locations?.position != null) return locator;
+  const targetPath = stripFragment(locator.href);
+  const progression = locator.locations?.progression ?? 0;
+  let match: Locator | undefined;
+  for (const p of positions) {
+    if (stripFragment(p.href) !== targetPath) continue;
+    // An entry without progression can't be placed, so only the first one counts.
+    if (match && !((p.locations?.progression ?? Infinity) <= progression)) break;
+    match = p;
+  }
+  const position = match?.locations?.position;
+  if (position == null) return locator;
   return new Locator({
-    href: locator.href,
-    type: locator.type,
-    title: locator.title,
-    text: locator.text,
-    locations: new LocatorLocations({
-      fragments: locator.locations?.fragments,
-      progression: locator.locations?.progression,
-      position: locator.locations?.position,
-      totalProgression,
-      otherLocations: locator.locations?.otherLocations,
-    }),
+    ...locator,
+    title: locator.title ?? match?.title,
+    locations: new LocatorLocations({ ...locator.locations, position }),
   });
+}
+
+/** One position per reading-order item, for publications without a positions list. */
+export function readingOrderPositions(readingOrder: Link[], defaultType: string): Locator[] {
+  return readingOrder.map(
+    (link, index) =>
+      new Locator({
+        href: link.href,
+        type: link.type ?? defaultType,
+        title: link.title,
+        locations: new LocatorLocations({ position: index + 1 }),
+      })
+  );
+}
+
+/**
+ * Adds `progressionEnd` to `locator.locations.otherLocations`: the progression
+ * within the resource at the viewport's trailing edge (bottom in scroll mode).
+ */
+export function enrichWithProgressionEnd(
+  locator: Locator,
+  navViewport: VisualNavigatorViewport
+): Locator {
+  const end = navViewport.progressions.get(locator.href)?.end;
+  if (end === undefined) return locator;
+  const merged = new Map(locator.locations?.otherLocations ?? []);
+  merged.set("progressionEnd", end);
+  return locator.copyWithLocations({ otherLocations: merged });
 }
 
 /**
@@ -53,42 +91,67 @@ export function flattenToc(items: Link[]): Link[] {
 }
 
 /**
- * Adds `tocHref` to `locator.locations.otherLocations` so the Dart-side
- * `Locator.locations.tocHref` getter returns the current chapter's TOC href.
- *
- * Matches by resource href (strips any `#fragment`). If the publication's TOC
- * has multiple entries pointing into the same resource, the first one wins.
+ * Adds the current chapter from the ToC, as iOS and Android do. Matches by resource href; when
+ * the ToC has several entries in the same resource, the first one wins.
  */
-export function enrichWithTocHref(locator: Locator, flatTocItems: Link[]): Locator {
-  if (flatTocItems.length === 0) return locator;
-  const tocHref = findCurrentTocHref(locator.href, flatTocItems);
-  if (!tocHref) return locator;
-  const existing = locator.locations?.otherLocations ?? new Map<string, any>();
-  if (existing.get("tocHref") === tocHref) return locator;
-  const merged = new Map(existing);
-  merged.set("tocHref", tocHref);
+export function enrichWithToc(locator: Locator, flatTocItems: Link[]): Locator {
+  const targetPath = stripFragment(locator.href);
+  return withTocLink(locator, flatTocItems.find((l) => stripFragment(l.href) === targetPath));
+}
+
+/**
+ * Sets `tocHref`, which the Dart `Locator.locations.tocHref` getter reads, and the entry's
+ * `title` from a ToC entry. Keeps the locator's own title when the entry has none.
+ */
+export function withTocLink(locator: Locator, link: Link | undefined): Locator {
+  if (!link) return locator;
+  const otherLocations = new Map(locator.locations?.otherLocations ?? []);
+  otherLocations.set("tocHref", link.href);
   return new Locator({
-    href: locator.href,
-    type: locator.type,
-    title: locator.title,
-    text: locator.text,
-    locations: new LocatorLocations({
-      fragments: locator.locations?.fragments,
-      progression: locator.locations?.progression,
-      position: locator.locations?.position,
-      totalProgression: locator.locations?.totalProgression,
-      otherLocations: merged,
-    }),
+    ...locator,
+    title: link.title ?? locator.title,
+    locations: new LocatorLocations({ ...locator.locations, otherLocations }),
   });
 }
 
-function findCurrentTocHref(
-  resourceHref: string,
-  flatTocItems: Link[]
-): string | undefined {
-  const targetPath = stripFragment(resourceHref);
-  const match = flatTocItems.find((l) => stripFragment(l.href) === targetPath);
-  return match?.href;
+/**
+ * Returns the ToC entry playing at `time` in the audio resource `href`: the last entry
+ * for that resource whose `t=` start is at or before `time`, like iOS. ToC order is taken
+ * as time order. When no timed entry matches (for example one ToC entry per file, without
+ * `t=`), the first entry for the resource is used.
+ */
+export function findAudioTocLink(
+  href: string,
+  time: number | undefined,
+  flatTocItems: Link[],
+  baseURL?: string
+): Link | undefined {
+  const target = resourceUrl(href, baseURL);
+  const sameResource = flatTocItems.filter((link) => resourceUrl(link.href, baseURL) === target);
+  let match: Link | undefined;
+  for (const link of time === undefined ? [] : sameResource) {
+    const i = link.href.indexOf("#");
+    if (i === -1) continue;
+    const tocTime = getTime(new LocatorLocations({ fragments: [link.href.substring(i + 1)] }));
+    if (tocTime === undefined) continue;
+    if (tocTime > time!) break;
+    match = link;
+  }
+  return match ?? sameResource[0];
+}
+
+/**
+ * `href` resolved against the publication base URL, without its fragment, so `./a.mp3`,
+ * `a.mp3#t=5` and an absolute URL to the same file compare equal, while different queries don't.
+ */
+function resourceUrl(href: string, baseURL: string | undefined): string {
+  try {
+    const url = new URL(href, new URL(baseURL ?? "", "http://localhost/"));
+    url.hash = "";
+    return url.href;
+  } catch {
+    return stripFragment(href);
+  }
 }
 
 function stripFragment(href: string): string {

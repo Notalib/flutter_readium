@@ -8,8 +8,9 @@
  * can leak stale locators into the next opened publication (observed via the
  * singleton reader's broadcast stream during web integration tests).
  */
-import { Link, Links, Locator, LocatorLocations } from "@readium/shared";
+import { Layout, Link, Links, Locator, LocatorLocations, Manifest } from "@readium/shared";
 import { FlutterAudioNavigator } from "../navigators/FlutterAudioNavigator";
+import { ReadiumPublication } from "../utils/ReadiumExtensions";
 import { ReadiumWebErrorCode } from "../errors/ReadiumWebError";
 import { __testing__ } from "../ReadiumReader";
 
@@ -58,6 +59,51 @@ describe("closePublication teardown", () => {
 
       // References cleared so nothing can keep emitting after close.
       expect((reader as any)._audioNav).toBeUndefined();
+      expect((reader as any)._ttsEngine).toBeUndefined();
+      expect((reader as any)._nav).toBeUndefined();
+    });
+  });
+
+  it("finishes teardown when TTS clears decorations on a detached EPUB frame", () => {
+    withDomGlobals(() => {
+      const reader = new ReadiumReader();
+      // Upstream frame managers throw from `window` once the iframe is detached.
+      const detachedFrame = {
+        get window(): Window {
+          throw Error("Trying to use frame window when it doesn't exist");
+        },
+      };
+      const nav = { applyDecorations: jest.fn(), destroy: jest.fn(), _cframes: [detachedFrame] };
+      // The real engine clears its decoration groups through this callback on destroy.
+      const ttsEngine = {
+        destroy: jest.fn(() => (reader as any)._applyInternalDecorations("tts_utterance", "[]")),
+      };
+      (reader as any)._nav = nav;
+      (reader as any)._ttsEngine = ttsEngine;
+
+      expect(() => reader.closePublication()).not.toThrow();
+
+      expect(ttsEngine.destroy).toHaveBeenCalled();
+      expect(nav.destroy).toHaveBeenCalled();
+      expect((reader as any)._ttsEngine).toBeUndefined();
+      expect((reader as any)._nav).toBeUndefined();
+    });
+  });
+
+  it("finishes teardown when TTS destroy throws", () => {
+    withDomGlobals(() => {
+      const reader = new ReadiumReader();
+      const nav = { destroy: jest.fn() };
+      (reader as any)._nav = nav;
+      (reader as any)._ttsEngine = {
+        destroy: jest.fn(() => {
+          throw Error("boom");
+        }),
+      };
+
+      expect(() => reader.closePublication()).not.toThrow();
+
+      expect(nav.destroy).toHaveBeenCalled();
       expect((reader as any)._ttsEngine).toBeUndefined();
       expect((reader as any)._nav).toBeUndefined();
     });
@@ -134,7 +180,7 @@ describe("audio stop lifecycle", () => {
         expect(create).toHaveBeenCalledTimes(1);
         expect(create.mock.calls[0][7]).toBeDefined();
         expect((reader as any)._audioNav).toBe(audioNav);
-        expect(audioNav.play).toHaveBeenCalledTimes(1);
+        expect(audioNav.play).not.toHaveBeenCalled();
       } finally {
         if (savedWindow === undefined) delete (globalThis as any).window;
         else (globalThis as any).window = savedWindow;
@@ -191,7 +237,7 @@ describe("audio stop lifecycle", () => {
         expect(create.mock.calls[0][7]).toBeDefined();
         expect((reader as any)._audioNav).toBe(audioNav);
         expect((reader as any)._stoppedAudioLocator).toBeUndefined();
-        expect(audioNav.play).toHaveBeenCalledTimes(1);
+        expect(audioNav.play).not.toHaveBeenCalled();
       } finally {
         if (savedWindow === undefined) delete (globalThis as any).window;
         else (globalThis as any).window = savedWindow;
@@ -359,6 +405,47 @@ describe("audio stop lifecycle", () => {
       expect((reader as any)._stoppedAudioLocator).toBe(locator);
     });
   });
+
+  it("reports a complete locator for goTo on a stopped audiobook", async () => {
+    const savedWindow = (globalThis as any).window;
+    const states = jest.fn();
+    (globalThis as any).window = { updateReaderStatus: jest.fn(), updateTimebasedPlayerState: states };
+    try {
+      const reader = new ReadiumReader();
+      const manifest = Manifest.deserialize({
+        metadata: { title: "Audiobook", conformsTo: "https://readium.org/webpub-manifest/profiles/audiobook" },
+        links: [{ rel: "self", href: "https://example.test/pub/manifest.json" }],
+        readingOrder: [
+          { href: "track1.mp3", type: "audio/mpeg", duration: 600 },
+          { href: "track2.mp3", type: "audio/mpeg", duration: 600 },
+        ],
+        toc: [
+          { href: "track1.mp3", title: "Chapter 1" },
+          { href: "track2.mp3", title: "Chapter 2" },
+        ],
+      })!;
+      (reader as any)._publication = new ReadiumPublication({ manifest } as never);
+      const tocLocator = new Locator({
+        href: "track2.mp3",
+        type: "audio/mpeg",
+        locations: new LocatorLocations({ position: 2 }),
+      });
+
+      await reader.goTo(JSON.stringify(tocLocator.serialize()));
+
+      const reported = JSON.parse(states.mock.calls.at(-1)![0]).currentLocator;
+      expect(reported.title).toBe("Chapter 2");
+      expect(reported.locations).toMatchObject({
+        fragments: ["t=0"],
+        progression: 0,
+        totalProgression: 0.5,
+        tocHref: "track2.mp3",
+      });
+    } finally {
+      if (savedWindow === undefined) delete (globalThis as any).window;
+      else (globalThis as any).window = savedWindow;
+    }
+  });
 });
 
 describe("audiobook playback intent", () => {
@@ -445,7 +532,8 @@ describe("audioEnable restore sequencing", () => {
     await enabling;
 
     expect(settled).toBe(true);
-    expect(audioNav.play).toHaveBeenCalledTimes(1);
+    // audioEnable only prepares playback, as on iOS and Android; the client plays.
+    expect(audioNav.play).not.toHaveBeenCalled();
   });
 });
 
@@ -652,6 +740,64 @@ describe("visual-only goTo keeps the in-chapter position", () => {
     const sent = nav.go.mock.calls[0][0];
     expect(sent.locations.fragments).toEqual(["p1"]);
     expect(sent.locations.progression).toBe(0.3);
+  });
+});
+
+describe("EPUB goToProgression stays in the current resource", () => {
+  function session(layout = Layout.reflowable) {
+    const reader = new ReadiumReader();
+    const nav = {
+      layout,
+      currentLocator: new Locator({
+        href: "part3.xhtml",
+        type: "application/xhtml+xml",
+        locations: new LocatorLocations({
+          fragments: ["p12"],
+          progression: 0.8,
+          position: 30,
+          otherLocations: new Map([["cssSelector", "#p12"]]),
+        }),
+      }),
+      go: jest.fn((_locator: Locator, _animated: boolean, cb: (ok: boolean) => void) => cb(true)),
+    };
+    // Publication-wide positions must not pull the jump into another resource.
+    const positions = ["part1.xhtml", "part2.xhtml", "part3.xhtml"].map(
+      (href, i) =>
+        new Locator({ href, type: "application/xhtml+xml", locations: new LocatorLocations({ position: i + 1 }) })
+    );
+    Object.assign(reader as any, { _nav: nav, _positions: positions });
+    return { reader, nav };
+  }
+
+  it("goes to the progression in the resource the reader shows", () => {
+    const { reader, nav } = session();
+
+    expect(reader.goToProgression(0.03)).toBe(true);
+
+    const sent: Locator = nav.go.mock.calls[0][0];
+    expect(sent.href).toBe("part3.xhtml");
+    expect(sent.locations.progression).toBe(0.03);
+    // Upstream follows a fragment or cssSelector first, so the current one must not be sent.
+    expect(sent.locations.fragments).toEqual([]);
+    expect(sent.locations.otherLocations).toBeUndefined();
+  });
+
+  it("sends a progression above 0 for the start, which upstream would ignore", () => {
+    const { reader, nav } = session();
+
+    expect(reader.goToProgression(0)).toBe(true);
+
+    const sent: Locator = nav.go.mock.calls[0][0];
+    expect(sent.locations.progression).toBeGreaterThan(0);
+    expect(sent.locations.progression).toBeLessThan(1e-9);
+  });
+
+  it("spans the pages of a fixed-layout EPUB, where upstream cannot move within a page", () => {
+    const { reader, nav } = session(Layout.fixed);
+
+    expect(reader.goToProgression(0.4)).toBe(true);
+
+    expect(nav.go.mock.calls[0][0].href).toBe("part2.xhtml");
   });
 });
 

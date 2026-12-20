@@ -1,3 +1,5 @@
+import { pickDefaultVoice } from "../navigators/defaultVoice";
+
 /**
  * Maps Dart TTSPreferences JSON to Web Speech API utterance properties.
  *
@@ -76,14 +78,20 @@ export function ttsPreferencesFromJson(json: Record<string, any>): WebTTSPrefere
  * Serialises the browser voice list to a JSON string matching the Dart
  * ReaderTTSVoice schema. Readium Speech label, gender, and quality metadata
  * are added after deserialization by the Dart platform-interface layer.
+ *
+ * `active` marks, per primary language, the voice TTS uses when the app has
+ * not chosen one. See docs/adr/0003-tts-default-voice.md.
  */
 export async function serializeVoices(): Promise<string> {
   const voices = await getAvailableVoicesAsync();
+  const languages = new Set(voices.map((v) => v.lang.split(/[-_]/)[0].toLowerCase()));
+  const defaults = new Set([...languages].map((lang) => pickDefaultVoice(voices, lang)));
   const result = voices.map((v) => ({
     identifier: v.voiceURI,
     name: v.name,
     language: v.lang,
     networkRequired: !v.localService,
+    active: defaults.has(v),
   }));
   return JSON.stringify(result);
 }

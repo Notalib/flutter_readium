@@ -1,4 +1,7 @@
 import { EpubNavigator, WebPubNavigator } from "@readium/navigator";
+import { createLogger } from "../utils/ReadiumPluginLogger";
+
+const log = createLogger("DecorationFrames");
 
 /**
  * Group-name suffix used to mark a decoration group as a "spotlight" group.
@@ -49,8 +52,8 @@ export function navIframeWindows(
     try {
       const wnd = frame?.window as Window | undefined;
       if (wnd) windows.push(wnd);
-    } catch {
-      // The frame's iframe no longer exists.
+    } catch (err) {
+      log.debug("Skipping detached frame:", err);
     }
   }
   return windows;
@@ -122,12 +125,15 @@ function applySpotlightToIframe(wnd: Window): void {
   // a text-colour preference. Adding `:not(a)` raises us to (0,3,1) and wins.
   // Without this bump the body-wide dim silently fails on EPUB content while
   // appearing to work on plain WebPub.
-  styleEl.textContent = `
+  const css = `
     :root[style*="--USER__textColor"] body.${SPOTLIGHT_CLASS} *:not(a),
     body.${SPOTLIGHT_CLASS} *:not(a) {
       color: rgba(0, 0, 0, 0.22) !important;
     }
   `;
+  // TTS re-applies spotlight on every spoken word; rewriting the same sheet
+  // would restyle the whole page each time.
+  if (styleEl.textContent !== css) styleEl.textContent = css;
 }
 
 /**

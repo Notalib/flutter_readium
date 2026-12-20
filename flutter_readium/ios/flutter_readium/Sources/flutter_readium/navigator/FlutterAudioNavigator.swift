@@ -135,7 +135,7 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
     }
     self.listener = nil
     self.subscriptions.forEach { $0.cancel() }
-    _nowPlayingUpdater.clearNowPlaying()
+    _nowPlayingUpdater.dispose()
   }
 
   public func play(fromLocator: Locator?) async -> Void {
@@ -159,7 +159,7 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
     setUpNowPlaying()
   }
 
-  /// Once only: setupCommandCenterControls adds remote-command targets without removing old ones.
+  /// Once only: setting up the now-playing info again resets the chapter title it shows.
   private func setUpNowPlaying() {
     guard !_nowPlayingSetUp else { return }
     _nowPlayingSetUp = true

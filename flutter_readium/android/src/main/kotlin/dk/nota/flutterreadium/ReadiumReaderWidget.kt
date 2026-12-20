@@ -90,6 +90,9 @@ class ReadiumReaderWidget(
     CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) {
     internal val channel: ReadiumReaderChannel
 
+    /** Whether the Dart widget has an `onImageTapped` callback. */
+    internal val handlesImageTaps = creationParams["handlesImageTaps"] as? Boolean ?: false
+
     // Explicit navigation can arrive while publication positions are still being loaded.
     internal val navigatorReady = CompletableDeferred<Unit>()
 

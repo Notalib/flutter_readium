@@ -94,6 +94,7 @@ public class FlutterReadiumPlugin: NSObject, FlutterPlugin, ReadiumShared.Warnin
     // Create
     let plugin = FlutterReadiumPlugin()
     registrar.addMethodCallDelegate(plugin, channel: channel)
+    ExternalTTSBridge.shared.register(with: registrar.messenger())
     plugin.timebasedPlayerStateStreamHandler = EventStreamHandler(withName: "timebased-state", messenger: registrar.messenger())
     plugin.externalPlaybackCommandStreamHandler = EventStreamHandler(withName: "external-playback-command", messenger: registrar.messenger())
     // text-locator and reader-status opt in to buffering: the EPUB platform view
@@ -332,12 +333,15 @@ public class FlutterReadiumPlugin: NSObject, FlutterPlugin, ReadiumShared.Warnin
       // Explicitly set to nil when the arg is null — do NOT skip the assignment.
       // An `if let` guard would leave the previous style in place when null is
       // passed, which prevents the caller from clearing an active decoration.
-      ttsUtteranceDecorationStyle = (args[0] as? [String: Any]).map { try! Decoration.Style(fromMap: $0) }
-      ttsRangeDecorationStyle = (args[1] as? [String: Any]).map { try! Decoration.Style(fromMap: $0) }
+      ttsUtteranceDecorationStyle = (args[0] as? [String: Any]).flatMap(ttsDecorationStyle)
+      ttsRangeDecorationStyle = (args[1] as? [String: Any]).flatMap(ttsDecorationStyle)
       Task { @MainActor in
         self.timebasedNavigator?.decorationsUpdated()
       }
 
+      result(nil)
+    case "ttsSetExternalEngine":
+      ExternalTTSBridge.shared.enabled = (call.arguments as? Bool) ?? false
       result(nil)
     case "ttsSetPreferences":
       let args = call.arguments as? Dictionary<String, Any>
@@ -744,7 +748,7 @@ public class FlutterReadiumPlugin: NSObject, FlutterPlugin, ReadiumShared.Warnin
         }
         if let tocLink = tocLink {
           locator.locations.otherLocations["tocHref"] = .string(tocLink.href)
-          locator.title = tocLink.title
+          locator.title = tocLink.title ?? locator.title
           Log.navigator.debug("ReadiumTimebasedState: enriched with tocHref: \(String(describing: tocLink.href))")
           state.currentLocator = locator
         }
@@ -809,6 +813,16 @@ extension FlutterReadiumPlugin {
 
   func clearNowPlaying() {
     NowPlayingInfo.shared.clear()
+  }
+
+  /// Parses a TTS decoration style; an invalid one is logged and clears the decoration.
+  func ttsDecorationStyle(_ map: [String: Any]) -> Decoration.Style? {
+    do {
+      return try Decoration.Style(fromMap: map)
+    } catch {
+      Log.reader.error("setDecorationStyle: ignoring unparsable style: \(error)")
+      return nil
+    }
   }
 
   @MainActor
