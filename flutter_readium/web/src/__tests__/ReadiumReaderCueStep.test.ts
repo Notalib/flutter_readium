@@ -202,6 +202,25 @@ describe("Media Overlay cue step", () => {
     expect(visual.go).toHaveBeenCalledTimes(1);
   });
 
+  it("clears an EPUB comic page's pinch zoom before routing the target cue", async () => {
+    const nav = audioNav(1, false);
+    const reader = readerWith(nav);
+    const calls: string[] = [];
+    const page = {
+      clearManualOverride: jest.fn(() => calls.push("clear")),
+      onNarrationCue: jest.fn(),
+    };
+    const frame = { location: { href: "https://x/p.xhtml" }, comicBookPage: page, gotoComicFrame: jest.fn(() => calls.push("frame")) };
+    reader._nav = { go: jest.fn(), _cframes: [{ window: frame }] };
+    reader._isComicBook = true;
+
+    reader.next();
+    await settle(reader);
+
+    expect(calls).toEqual(["clear", "frame"]);
+    expect(frame.gotoComicFrame).toHaveBeenCalledWith("c2", 4000);
+  });
+
   describe("comic navigator", () => {
     function comic(manuallyOverridden: boolean, onSetAutoPan?: () => void) {
       const calls: string[] = [];

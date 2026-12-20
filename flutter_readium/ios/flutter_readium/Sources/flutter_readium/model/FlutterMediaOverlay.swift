@@ -342,7 +342,8 @@ struct FlutterMediaOverlayItem {
 /// Seconds into a cue after which "previous" restarts it instead of stepping back.
 let cueRestartThreshold: TimeInterval = 2.0
 /// A seek to a cue start can land a few ms early; without this, the next step would pick the
-/// cue just stepped to again.
+/// cue just stepped to again. The window is at most half the distance from the previous cue, so
+/// a cue shorter than it stays reachable.
 let cueSeekTolerance: TimeInterval = 0.1
 
 extension Array where Element == FlutterMediaOverlay {
@@ -356,7 +357,13 @@ extension Array where Element == FlutterMediaOverlay {
     let cues = flatMap(\.items).filter { $0.audioStart != nil }
     guard !cues.isEmpty else { return nil }
 
-    let current = cues.lastIndex { $0.audioFile == audioHref && $0.audioStart! <= time + cueSeekTolerance }
+    let fileStarts = cues.filter { $0.audioFile == audioHref }.map { $0.audioStart! }
+    var lookupTime = time
+    if let next = fileStarts.firstIndex(where: { $0 > time }) {
+      let gap = next > 0 ? (fileStarts[next] - fileStarts[next - 1]) / 2 : cueSeekTolerance
+      if fileStarts[next] - time <= Swift.min(cueSeekTolerance, gap) { lookupTime = fileStarts[next] }
+    }
+    let current = cues.lastIndex { $0.audioFile == audioHref && $0.audioStart! <= lookupTime }
     if forward {
       if let current { return current + 1 < cues.count ? cues[current + 1] : nil }
       return cues.first { $0.audioFile == audioHref }

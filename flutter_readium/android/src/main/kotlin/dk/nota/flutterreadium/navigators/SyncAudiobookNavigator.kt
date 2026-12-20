@@ -177,8 +177,11 @@ class SyncAudiobookNavigator(
             return null
         }
 
-        // `super` because this class's own goToLocator maps text locators to audio ones.
-        super.goToLocator(audioLocator)
+        // Not goToLocator: this class's override maps text locators, and it drops a failed seek.
+        if (skipToLocator(audioLocator) == null) {
+            PluginLog.w(TAG, "::skipToCue. Seek to ${audioLocator.href} did not land.")
+            return null
+        }
 
         // The cue flow does not reliably fire for a seek while paused, so sync the view here.
         // Marking the cue first lets the flow's later emission of it be skipped. Sync even if the

@@ -566,6 +566,26 @@ internal class FlutterMediaOverlayTest {
     fun seekLandingJustBeforeCueStartCountsAsThatCue() = assertEquals("p3", step("chap1.mp3", 4.95, true))
 
     @Test
+    fun cueShorterThanLandingWindowStaysReachable() {
+        val overlays =
+            listOf(
+                parse(
+                    """{"narration":[
+                      {"text":"s.xhtml#s1","audio":"s.mp3#t=0,5"},
+                      {"text":"s.xhtml#s2","audio":"s.mp3#t=5,5.05"},
+                      {"text":"s.xhtml#s3","audio":"s.mp3#t=5.05,9"},
+                      {"text":"s.xhtml#s4","audio":"s.mp3#t=9,12"}]}""",
+                ),
+            )
+
+        fun next(time: Double) = overlays.cueStepTarget(Url("s.mp3")!!, time, true)?.textId
+        assertEquals("s2", next(1.0))
+        assertEquals("s3", next(5.0))
+        // An early landing on the short cue still counts as that cue.
+        assertEquals("s4", next(5.045))
+    }
+
+    @Test
     fun nextOnLastCueIsNoOp() = assertNull(step("chap2.mp3", 3.0, true))
 
     @Test

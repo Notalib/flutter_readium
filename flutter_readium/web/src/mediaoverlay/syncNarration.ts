@@ -397,11 +397,19 @@ export function findCueStepTarget(
   const cues = items.filter((item) => item.audioStart !== null);
   const normHref = normalizeHref(audioHref);
   const inFile = (item: SyncNarrationItem) => normalizeHref(item.audioHref) === normHref;
-  // A seek to a cue start can land a few ms early; without this, the next step would
-  // pick the cue just stepped to again.
-  const lookupTime = timeSecs + CUE_SEEK_TOLERANCE_SECS;
+  // A seek to a cue start can land a few ms early; without this, the next step would pick
+  // the cue just stepped to again. The window is at most half the distance from the previous
+  // cue, so a cue shorter than it stays reachable.
+  const fileStarts = cues.filter(inFile).map((item) => item.audioStart as number);
+  const next = fileStarts.findIndex((start) => start > timeSecs);
+  let lookupTime = timeSecs;
+  if (next >= 0) {
+    const gap = next > 0 ? (fileStarts[next] - fileStarts[next - 1]) / 2 : CUE_SEEK_TOLERANCE_SECS;
+    if (fileStarts[next] - timeSecs <= Math.min(CUE_SEEK_TOLERANCE_SECS, gap)) lookupTime = fileStarts[next];
+  }
 
-  const covering = findItemByAudioTime(cues, audioHref, lookupTime, useSyncNarrationLookup);
+  // Searched from the end: at a shared boundary, guided's inclusive ends also match the earlier cue.
+  const covering = findItemByAudioTime([...cues].reverse(), audioHref, lookupTime, useSyncNarrationLookup);
   let current = covering ? cues.indexOf(covering) : -1;
   if (current < 0) {
     for (let i = cues.length - 1; i >= 0; i--) {

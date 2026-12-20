@@ -870,6 +870,15 @@ describe("findCueStepTarget", () => {
     expect(next("a.mp3", 11.95)).toBe("c4");
   });
 
+  it("keeps a cue shorter than the landing window reachable", () => {
+    const short = [cue("s1", "s.mp3", 0, 5), cue("s2", "s.mp3", 5, 5.05), cue("s3", "s.mp3", 5.05, 9), cue("s4", "s.mp3", 9, 12)];
+    const step = (t: number) => id(findCueStepTarget(short, "s.mp3", t, 1, true));
+    expect(step(1)).toBe("s2");
+    expect(step(5)).toBe("s3");
+    // An early landing on the short cue still counts as that cue.
+    expect(step(5.045)).toBe("s4");
+  });
+
   it("next on the last cue is a no-op", () => {
     expect(next("b.mp3", 7)).toBeUndefined();
   });

@@ -68,6 +68,7 @@ type ComicWindow = Window & {
   comicBookPage?: {
     onNarrationCue?: () => void;
     exitNarrationMode?: () => void;
+    clearManualOverride?: () => void;
   };
   gotoComicFrame?: (id: string, duration: number) => void;
   isNotaComicBook?: () => boolean;
@@ -1325,12 +1326,28 @@ class _ReadiumReader {
     }
     // A comic override emits its own updateNarrationSync(true) when it clears below.
     if (readerManual) this._setNarrationSyncEnabled(true, "cue step", !comicManual);
+    this._clearEpubComicZoom();
     this._routeNarrationCue(textLocator, "cue step", durationMs);
     if (comic && (readerManual || comicManual)) {
       // The route above recorded the target region, so clearing the override pans there,
       // not to the old panel. The explicit pan covers auto-pan that was switched off.
       comic.setAutoPan(true);
       comic.panToRegion((textLocator.locations?.otherLocations?.get("comicRegion") ?? null) as ComicRegion | null);
+    }
+  }
+
+  /**
+   * Removes a pinch zoom from EPUB comic pages, as native does on re-sync. The helper's own
+   * manual-mode signal never reaches the reader on web, so this cannot be gated on manual mode.
+   */
+  private _clearEpubComicZoom(): void {
+    if (!this._nav || !this._isComicBook) return;
+    for (const wnd of navIframeWindows(this._nav)) {
+      try {
+        (wnd as ComicWindow).comicBookPage?.clearManualOverride?.();
+      } catch {
+        // A detached frame has no page to clear.
+      }
     }
   }
 

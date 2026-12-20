@@ -516,7 +516,7 @@ open class AudiobookNavigator(
 
     /** Returns the reading-order index and offset it landed on, or null if the seek did not land. */
     @OptIn(InternalReadiumApi::class)
-    private suspend fun skipToLocator(locator: Locator): Pair<Int, Duration>? {
+    protected suspend fun skipToLocator(locator: Locator): Pair<Int, Duration>? {
         val navigator = ensureNavigator()
 
         val targetSeek =

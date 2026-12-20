@@ -312,7 +312,10 @@ data class FlutterMediaOverlay(
 /** Seconds into a cue after which "previous" restarts it instead of stepping back. */
 private const val CUE_RESTART_THRESHOLD_SECONDS = 2.0
 
-/** A seek to a cue start can land a few ms early; without this, the next step would pick the cue just stepped to again. */
+/**
+ * A seek to a cue start can land a few ms early; without this, the next step would pick the cue just stepped to again.
+ * The window is at most half the distance from the previous cue, so a cue shorter than it stays reachable.
+ */
 private const val CUE_SEEK_TOLERANCE_SECONDS = 0.1
 
 /**
@@ -332,7 +335,16 @@ fun List<FlutterMediaOverlay?>.cueStepTarget(
 
     fun FlutterMediaOverlayItem.isInFile() = audioHref.isEquivalent(Url.invoke(audioFile))
 
-    val current = cues.indexOfLast { it.isInFile() && it.audioStart!! <= time + CUE_SEEK_TOLERANCE_SECONDS }
+    val fileStarts = cues.filter { it.isInFile() }.map { it.audioStart!! }
+    val next = fileStarts.indexOfFirst { it > time }
+    val lookupTime =
+        if (next < 0) {
+            time
+        } else {
+            val gap = if (next > 0) (fileStarts[next] - fileStarts[next - 1]) / 2 else CUE_SEEK_TOLERANCE_SECONDS
+            if (fileStarts[next] - time <= minOf(CUE_SEEK_TOLERANCE_SECONDS, gap)) fileStarts[next] else time
+        }
+    val current = cues.indexOfLast { it.isInFile() && it.audioStart!! <= lookupTime }
     if (forward) {
         return if (current >= 0) cues.getOrNull(current + 1) else cues.firstOrNull { it.isInFile() }
     }

@@ -581,6 +581,20 @@ final class CueStepTargetTests: XCTestCase {
     XCTAssertEqual(target("chap1.mp3", 4.95, forward: true), "p3")
   }
 
+  func testCueShorterThanLandingWindowStaysReachable() {
+    let short = [makeOverlay([
+      makeItem(audio: "s.mp3#t=0,5", text: "s.xhtml#s1"),
+      makeItem(audio: "s.mp3#t=5,5.05", text: "s.xhtml#s2"),
+      makeItem(audio: "s.mp3#t=5.05,9", text: "s.xhtml#s3"),
+      makeItem(audio: "s.mp3#t=9,12", text: "s.xhtml#s4"),
+    ])]
+    func next(_ time: Double) -> String? { short.cueStepTarget(audioHref: "s.mp3", time: time, forward: true)?.textId }
+    XCTAssertEqual(next(1), "s2")
+    XCTAssertEqual(next(5), "s3")
+    // An early landing on the short cue still counts as that cue.
+    XCTAssertEqual(next(5.045), "s4")
+  }
+
   func testNextOnLastCueIsNoOp() {
     XCTAssertNil(target("chap2.mp3", 3, forward: true))
   }
