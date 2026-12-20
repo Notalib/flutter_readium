@@ -3,7 +3,7 @@
 import 'dart:io';
 import 'dart:isolate';
 
-void main(List<String> args) async {
+void main(List<String> args) {
   if (args.isEmpty) {
     print(
       'Usage: dart run flutter_readium:copy_js_file <destination_directory> [dev|prod]',
@@ -12,32 +12,32 @@ void main(List<String> args) async {
   }
 
   final destinationDir = args[0];
-  final packageUri = Uri.parse(
-    'package:flutter_readium/helpers/readiumReader.js',
-  );
-  final resolvedUri = await Isolate.resolvePackageUri(packageUri);
+  copyTo(destinationDir, 'readiumReader.js');
+  // The zip-serving service worker must sit next to the bundle: a worker can
+  // only intercept fetches of pages it controls, so its scope must cover the
+  // app's own page, not just the virtual publication URLs.
+  copyTo(destinationDir, 'readiumZipServiceWorker.js');
+}
 
-  if (resolvedUri == null) {
-    print('Error: Could not resolve package URI');
-    return;
-  }
-
-  final sourcePath = resolvedUri.toFilePath();
-  final sourceFile = File(sourcePath);
-
-  if (!sourceFile.existsSync()) {
-    print('Error: Source file not found: $sourcePath');
-    return;
-  }
-
-  final destinationPath = '$destinationDir/readiumReader.js';
-  // final destinationFile = File(destinationPath);
-
+void copyTo(String destinationDir, String fileName) {
+  final packageUri = Uri.parse('package:flutter_readium/helpers/$fileName');
   try {
+    final resolvedUri = Isolate.resolvePackageUriSync(packageUri);
+    if (resolvedUri == null) {
+      print('Error: Could not resolve package URI for $fileName');
+      return;
+    }
+    final sourceFile = File(resolvedUri.toFilePath());
+    if (!sourceFile.existsSync()) {
+      print('Error: Source file not found: ${sourceFile.path}');
+      return;
+    }
+
     // Ensure the destination directory exists
     Directory(destinationDir).createSync(recursive: true);
 
     // Copy the file
+    final destinationPath = '$destinationDir/$fileName';
     sourceFile.copySync(destinationPath);
     print('File copied to $destinationPath');
   } on Exception catch (e) {

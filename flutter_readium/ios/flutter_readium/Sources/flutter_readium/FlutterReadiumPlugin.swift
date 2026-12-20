@@ -94,6 +94,7 @@ public class FlutterReadiumPlugin: NSObject, FlutterPlugin, ReadiumShared.Warnin
     // Create
     let plugin = FlutterReadiumPlugin()
     registrar.addMethodCallDelegate(plugin, channel: channel)
+    ExternalTTSBridge.shared.register(with: registrar.messenger())
     plugin.timebasedPlayerStateStreamHandler = EventStreamHandler(withName: "timebased-state", messenger: registrar.messenger())
     plugin.externalPlaybackCommandStreamHandler = EventStreamHandler(withName: "external-playback-command", messenger: registrar.messenger())
     // text-locator and reader-status opt in to buffering: the EPUB platform view
@@ -338,6 +339,9 @@ public class FlutterReadiumPlugin: NSObject, FlutterPlugin, ReadiumShared.Warnin
         self.timebasedNavigator?.decorationsUpdated()
       }
 
+      result(nil)
+    case "ttsSetExternalEngine":
+      ExternalTTSBridge.shared.enabled = (call.arguments as? Bool) ?? false
       result(nil)
     case "ttsSetPreferences":
       let args = call.arguments as? Dictionary<String, Any>

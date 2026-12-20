@@ -77,3 +77,7 @@ _sub = reader.onTimebasedPlayerStateChanged.listen((state) {
 | iOS | AVSpeechSynthesizer; voices depend on downloaded system languages |
 | Android | Android TTS engine; additional language packs via system settings |
 | Web | Active browser tab required; word-level highlighting is Chrome-only |
+
+On iOS, TTS pauses when a call, Siri or another app takes the audio. It restarts the interrupted sentence if the system asks the app to resume; otherwise it stays `paused` until you call `resume()`.
+
+To speak with your own voices (on-device neural model, cloud TTS API), see [Custom TTS Engine](custom-tts-engine.md).

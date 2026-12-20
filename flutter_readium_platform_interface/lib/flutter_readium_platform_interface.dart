@@ -4,7 +4,7 @@
 
 import 'dart:async';
 
-import 'package:meta/meta.dart';
+import 'package:flutter/foundation.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 
 import 'method_channel_flutter_readium.dart';
@@ -122,6 +122,19 @@ abstract class FlutterReadiumPlatform extends PlatformInterface {
     'openPublication(pubUrl) has not been implemented.',
   );
 
+  /// Opens a publication from the bytes of a packaged archive (.webpub, .audiobook,
+  /// .divina, .cbz). [fileName] supplies the display title for archives without a manifest.
+  ///
+  /// The archive is unpacked into browser storage and deleted when the publication is
+  /// closed or another one is opened, so the returned publication's URL cannot be
+  /// reopened after that: call this method again.
+  ///
+  /// Web-only: native platforms open these archives from a URL, so callers with
+  /// bytes there should write them to a file and use [openPublication].
+  Future<Publication> openPublicationFromBytes(Uint8List bytes, String fileName) => throw UnimplementedError(
+    'openPublicationFromBytes(bytes, fileName) is only implemented on web.',
+  );
+
   /// Close the currently open publication and its related reader or playback ressources.
   Future<void> closePublication() => throw UnimplementedError('closePublication() has not been implemented.');
 
@@ -202,6 +215,11 @@ abstract class FlutterReadiumPlatform extends PlatformInterface {
   /// Change the TTS preferences such as speed, pitch, and volume.
   Future<void> ttsSetPreferences(TTSPreferences preferences) =>
       throw UnimplementedError('ttsSetPreferences() has not been implemented');
+
+  /// Plays TTS with audio from [synthesizer] instead of the platform speech engine, or restores the platform engine
+  /// when [synthesizer] is null. Applies to the TTS sessions started by the next [ttsEnable].
+  Future<void> ttsSetExternalEngine(ReaderTTSSynthesizer? synthesizer) =>
+      throw UnimplementedError('ttsSetExternalEngine() has not been implemented');
   // TTS API - END
 
   /// Toggles narration↔visual sync for the current publication.
@@ -217,7 +235,8 @@ abstract class FlutterReadiumPlatform extends PlatformInterface {
       throw UnimplementedError('setNarrationSyncEnabled() has not been implemented');
 
   // AUDIOBOOK API - BEGIN
-  /// Enable audiobook playback with optional preferences and starting from an optional locator.
+  /// Enable audiobook playback with optional preferences, positioned at an optional locator.
+  /// It does not start playback: call `play` for that.
   Future<void> audioEnable({AudioPreferences? prefs, Locator? fromLocator}) =>
       throw UnimplementedError('audioEnable() has not been implemented');
 

@@ -28,6 +28,7 @@ import org.readium.navigator.media.tts.TtsNavigator
 import org.readium.navigator.media.tts.TtsNavigator.Listener
 import org.readium.navigator.media.tts.TtsNavigatorFactory
 import org.readium.navigator.media.tts.android.AndroidTtsEngine
+import org.readium.navigator.media.tts.android.AndroidTtsEngineProvider
 import org.readium.navigator.media.tts.android.AndroidTtsPreferences
 import org.readium.navigator.media.tts.android.AndroidTtsSettings
 import org.readium.r2.navigator.Decoration
@@ -74,6 +75,8 @@ class TTSNavigator(
 ) : TimebasedNavigator<TtsNavigator.Playback>(publication, timebaseListener, initialLocator) {
     val decorationGroup = "tts"
 
+    val useExternalEngine = ExternalTtsBridge.enabled
+
     private var ttsNavigator: AndroidTtsNavigator? = null
 
     private var mediaServiceFacade: PluginMediaServiceFacade? = null
@@ -83,6 +86,10 @@ class TTSNavigator(
             TtsNavigatorFactory(
                 ReadiumReader.application,
                 publication,
+                ttsEngineProvider =
+                    AndroidTtsEngineProvider(ReadiumReader.application).let {
+                        if (useExternalEngine) ExternalTtsEngineProvider(it) else it
+                    },
                 tokenizerFactory = { language ->
                     DefaultTextContentTokenizer(unit = TextUnit.Sentence, language = language)
                 },

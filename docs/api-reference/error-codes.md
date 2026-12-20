@@ -33,12 +33,12 @@ oversight. Finer-grained distinctions that a client wouldn't branch on different
 
 | `ReadiumErrorCode` | Wire string | Platforms | Category | Fatal? | Meaning |
 |---|---|---|---|---|---|
-| `formatNotSupported` | `formatNotSupported` | iOS, Android, web | opening | fatal | Publication format not supported by the toolkit |
+| `formatNotSupported` | `formatNotSupported` | iOS, Android, web | opening | fatal | Publication format not supported by the toolkit. Web also uses it when `openPublicationFromBytes` gets an archive it cannot open (not a zip, an EPUB, no manifest or images) |
 | `unsupportedScheme` | `unsupportedScheme` | iOS, Android, web | opening | fatal | URL scheme not supported when opening |
 | `readingError` | `readingError` | iOS, Android, web | opening | fatal | Generic read failure while opening a publication |
 | `notFound` | `notFound` | iOS, Android, web | opening | fatal | Publication resource not found |
 | `forbidden` | `forbidden` | iOS, Android, web | opening | fatal | Access to the publication resource is forbidden |
-| `unavailable` | `unavailable` | iOS, Android, web | opening | fatal | Publication temporarily unavailable |
+| `unavailable` | `unavailable` | iOS, Android, web | opening | fatal | Publication temporarily unavailable. Web also uses it when `openPublicationFromBytes` cannot start the zip service worker or the browser has no storage left to unpack the archive |
 | `incorrectCredentials` | `incorrectCredentials` | iOS, Android, web | opening | fatal | Credentials rejected while opening a protected publication |
 | `audioStreamRetry` | `AudioStreamRetry` | iOS, Android, web | audioStream | **informational** | Automatic connection recovery in progress after a transient network error or recoverable resource-loading timeout; playback state pinned to loading |
 | `audioStreamAuthError` | `AudioStreamAuthError` | iOS, Android, web | audioStream | fatal | HTTP 401/403 fetching an audio resource |

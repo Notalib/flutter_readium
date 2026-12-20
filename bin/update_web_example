@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_common.sh"
 
-# Build the flutter_readium web bundle (lib/helpers/readiumReader.js).
+# Build the flutter_readium web bundles (lib/helpers/readiumReader.js and readiumZipServiceWorker.js).
 (cd "$REPO_ROOT/flutter_readium" && npm run build:dev)
 
 echo "Finished at $(date +'%H:%M')"
