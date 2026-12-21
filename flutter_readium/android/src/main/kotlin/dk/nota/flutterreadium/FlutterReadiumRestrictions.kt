@@ -3,6 +3,7 @@ package dk.nota.flutterreadium
 import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.publication.services.isRestricted
 import org.readium.r2.shared.publication.services.protectionError
+import org.readium.r2.shared.util.DebugError
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** An error with a caller-chosen wire code. Dart sees it as `ReadiumException.code` / `.message` / `.details`. */
@@ -35,5 +36,6 @@ object FlutterReadiumRestrictions {
 internal fun Publication.restrictionFailure(): PublicationError? {
     if (!isRestricted) return null
     val custom = FlutterReadiumRestrictions.customError(this)
-    return custom?.let { PublicationError.Custom(it) } ?: PublicationError.Restricted(protectionError)
+    if (custom != null) return PublicationError.Custom(custom)
+    return PublicationError.Restricted(protectionError ?: DebugError("No content protection unlocked the publication"))
 }

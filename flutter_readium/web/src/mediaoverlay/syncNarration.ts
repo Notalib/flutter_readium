@@ -196,7 +196,12 @@ export function combinedLocatorForItem(
     type: textLoc.type,
     title: textLoc.title,
     locations: new LocatorLocations({
-      fragments: textLoc.locations?.fragments ?? [],
+      // Text DOM id first, then the audio `t=` fragment, as in iOS toCombinedLocator.
+      // Dropping `t=` loses the playback time for bookmarks and position sync.
+      fragments: [
+        ...(textLoc.locations?.fragments ?? []),
+        ...(audioLocator.locations?.fragments ?? []),
+      ],
       progression: audioLocator.locations?.progression,
       totalProgression: audioLocator.locations?.totalProgression,
       // 1-based EPUB position from the parent reading-order link, mirroring
@@ -243,8 +248,9 @@ export function textLocatorToAudioLocator(
   const targetHrefNormalized = normalizeHref(targetHref);
   const fragments = textLocator.locations?.fragments ?? [];
   const requestedTime = useSyncNarrationLookup ? getTime(textLocator.locations) : undefined;
+  // Android locators carry only `t=` in fragments and keep the text id in cssSelector.
   const targetId =
-    (useSyncNarrationLookup ? fragments.find((fragment) => !fragment.startsWith("t=")) : fragments[0]) ??
+    fragments.find((fragment) => !fragment.startsWith("t=")) ??
     // cssSelector lives in otherLocations (a Map) — JSON.stringify would drop it,
     // so we access it via Map.get rather than as a direct property.
     textLocator.locations?.otherLocations?.get?.("cssSelector")?.replace(/^#/, "") ??
@@ -254,7 +260,8 @@ export function textLocatorToAudioLocator(
     (item) => normalizeHref(item.textHref) === targetHrefNormalized
   );
 
-  // Sync time selects its cue first; otherwise exact anchors beat assigned owners.
+  // Sync time selects its cue unless an anchor names one audio file; otherwise exact anchors
+  // beat assigned owners.
   // Resource-start fallback remains gated for unknown same-file anchors.
   let match: SyncNarrationItem | undefined;
   if (requestedTime !== undefined && Number.isFinite(requestedTime) && requestedTime >= 0) {
@@ -262,7 +269,16 @@ export function textLocatorToAudioLocator(
       normalizeHref(item.textHref) === targetHrefNormalized ||
       normalizeHref(item.audioHref) === targetHrefNormalized
     );
-    match = resourceItems.find((item) => _isSyncTimeInRange(item, requestedTime)) ?? resourceItems.find((item) => item.audioStart !== null && item.audioStart > requestedTime);
+    // Audio files narrating one resource can restart their clocks, so one time exists in several
+    // files. An anchor whose cues all use one audio file picks a timed cue there (ADR 0001).
+    // Files are compared by raw href, as on native: a query can name a separate file.
+    const anchoredItems = targetId ? hrefMatches.filter((item) => item.textId === targetId) : [];
+    const anchoredFiles = new Set(anchoredItems.map((item) => item.audioHref));
+    match = (anchoredFiles.size === 1
+      ? anchoredItems.find((item) => item.audioStart !== null)
+      : undefined) ??
+      resourceItems.find((item) => _isSyncTimeInRange(item, requestedTime)) ??
+      resourceItems.find((item) => item.audioStart !== null && item.audioStart > requestedTime);
     if (!match) return undefined;
   } else if (targetId) {
     match = hrefMatches.find((item) => item.textId === targetId);
@@ -337,11 +353,12 @@ export function findItemByAudioTime(
   timeSecs: number,
   useSyncNarrationLookup = false
 ): SyncNarrationItem | undefined {
-  // Normalise hrefs for comparison (strip leading slash / URL prefix if any).
-  const normHref = normalizeHref(audioHref);
+  // Keep the query: it can name a separate audio file, as in the text-to-audio lookup and on native.
+  const audioKey = (href: string) => href.replace(/^\//, "").split("#")[0];
+  const normHref = audioKey(audioHref);
 
   for (const item of items) {
-    if (normalizeHref(item.audioHref) !== normHref) continue;
+    if (audioKey(item.audioHref) !== normHref) continue;
     const start = item.audioStart ?? 0;
     const end = item.audioEnd;
     if (useSyncNarrationLookup

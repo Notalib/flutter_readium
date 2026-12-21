@@ -61,6 +61,12 @@ class FlutterReadium {
   Future<void> setAudioRecoveryPolicy(AudioRecoveryPolicy policy) =>
       _readiumCall(() => _platform.setAudioRecoveryPolicy(policy));
 
+  /// Configures how audiobook and TTS playback shares audio with the rest of the app, e.g.
+  /// [AudioSessionConfig.keepMicrophoneAvailable] for an app that listens during playback.
+  /// Applies the next time [audioEnable] or [ttsEnable] is called.
+  Future<void> setAudioSessionConfig(AudioSessionConfig config) =>
+      _readiumCall(() => _platform.setAudioSessionConfig(config));
+
   /// Sets the default EPUB preferences that will be applied to all opened publications, unless overridden by publication-specific preferences.
   void setDefaultPreferences(EPUBPreferences preferences) {
     _platform.setDefaultPreferences(preferences);
@@ -109,6 +115,27 @@ class FlutterReadium {
       rethrow;
     } catch (err) {
       _log.e('OpenPublication error: ${err.toString()}');
+      throw ReadiumException.fromError(err);
+    }
+  }
+
+  /// Opens a publication from the bytes of a packaged archive (.webpub, .audiobook,
+  /// .divina, .cbz), e.g. a file picked with `file_picker`. [fileName] supplies the
+  /// display title for archives without a manifest.
+  ///
+  /// Web-only, and there it requires the plugin's service worker to be served by
+  /// the app; see docs/getting-started/installation.md. The archive is unpacked into
+  /// browser storage and deleted when the publication is closed or another one is
+  /// opened, so the returned publication's URL cannot be reopened after that: call
+  /// this method again. On iOS and Android these archives are opened from a URL:
+  /// write the bytes to a file and use [openPublication] instead.
+  Future<Publication> openPublicationFromBytes(Uint8List bytes, String fileName) async {
+    try {
+      return await _readiumCall(() => _platform.openPublicationFromBytes(bytes, fileName));
+    } on PlatformException {
+      rethrow;
+    } catch (err) {
+      _log.e('OpenPublicationFromBytes error: ${err.toString()}');
       throw ReadiumException.fromError(err);
     }
   }
@@ -173,10 +200,18 @@ class FlutterReadium {
   /// Applies a list of decorations to the visual reader.
   ///
   /// The decorations will be identified by the given [id], which can be used to update or remove them later by calling this method again with the same [id].
+  ///
+  /// A [DecorationStyle.marginMarker] decoration needs a [ReaderDecorationStyle.marker]; all platforms skip one without.
   Future<void> applyDecorations(
     String id,
     List<ReaderDecoration> decorations,
-  ) => _readiumCall(() => _platform.applyDecorations(id, decorations));
+  ) {
+    assert(
+      decorations.every((d) => d.style.style != DecorationStyle.marginMarker || d.style.marker != null),
+      'A marginMarker decoration requires a marker.',
+    );
+    return _readiumCall(() => _platform.applyDecorations(id, decorations));
+  }
 
   /// Enables TTS (text-to-speech) for the currently opened publication, optionally applying the given [preferences].
   Future<void> ttsEnable(TTSPreferences? preferences) => _readiumCall(() => _platform.ttsEnable(preferences));
@@ -184,6 +219,12 @@ class FlutterReadium {
   /// Updates the TTS preferences for the current session without restarting TTS.
   Future<void> ttsSetPreferences(TTSPreferences preferences) =>
       _readiumCall(() => _platform.ttsSetPreferences(preferences));
+
+  /// Plays TTS with audio from [synthesizer] instead of the platform speech engine; null restores the platform engine.
+  ///
+  /// Call it before [ttsEnable]. iOS and Android only. See `docs/guides/custom-tts-engine.md`.
+  Future<void> ttsSetExternalEngine(ReaderTTSSynthesizer? synthesizer) =>
+      _readiumCall(() => _platform.ttsSetExternalEngine(synthesizer));
 
   /// Sets the decoration styles used to highlight the active TTS utterance and the surrounding range.
   Future<void> setDecorationStyle(
@@ -250,7 +291,8 @@ class FlutterReadium {
   /// Currently fired by DiViNa comic navigators; future: Media Overlay.
   Stream<bool> get onNarrationSyncChanged => _platform.onNarrationSyncChanged;
 
-  /// Enables audio playback for the currently opened publication, optionally applying [prefs] and starting from [fromLocator].
+  /// Enables audio playback for the currently opened publication, optionally applying [prefs] and
+  /// positioned at [fromLocator]. It does not start playback: call [play] for that.
   Future<void> audioEnable({AudioPreferences? prefs, Locator? fromLocator}) =>
       _readiumCall(() => _platform.audioEnable(prefs: prefs, fromLocator: fromLocator));
 

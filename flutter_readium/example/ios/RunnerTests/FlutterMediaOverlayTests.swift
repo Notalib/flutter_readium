@@ -2,8 +2,9 @@ import XCTest
 import ReadiumShared
 @testable import flutter_readium
 
-private func makeItem(audio: String, text: String, position: Int = 0) -> FlutterMediaOverlayItem {
-  FlutterMediaOverlayItem(audio: audio, text: text, position: position)
+private func makeItem(audio: String, text: String, position: Int = 0,
+                      readingOrderDuration: TimeInterval? = nil) -> FlutterMediaOverlayItem {
+  FlutterMediaOverlayItem(audio: audio, text: text, position: position, readingOrderDuration: readingOrderDuration)
 }
 
 private func makeOverlay(_ items: [FlutterMediaOverlayItem]) -> FlutterMediaOverlay {
@@ -11,8 +12,6 @@ private func makeOverlay(_ items: [FlutterMediaOverlayItem]) -> FlutterMediaOver
 }
 
 private func htmlLocator(href: String, fragment: String? = nil) -> Locator {
-  // Use a #-prefixed fragment so Locator.textId picks it up via
-  // `locations.fragments.first(where: { $0.hasPrefix("#") })`.
   let frags: [String] = fragment.map { ["#\($0)"] } ?? []
   return Locator(
     href: URL(string: href)!,
@@ -79,8 +78,89 @@ final class FlutterMediaOverlayTests: XCTestCase {
     let loc = htmlLocator(href: "chap3.xhtml", fragment: "p1")
     XCTAssertNil(overlay.itemFromLocator(loc, allowResourceFallback: true))
   }
-}
 
+  // MARK: Unambiguous text-id lookup across overlays
+
+  private func cue(audio: String, text: String) -> FlutterMediaOverlayItem {
+    makeItem(audio: audio, text: text, readingOrderDuration: 36)
+  }
+
+  private func anchorLocator(href: String = "chapter.xhtml", fragments: [String] = ["t=4"],
+                             selector: String? = "#target", mediaType: MediaType = .xhtml) -> Locator {
+    var locator = Locator(href: AnyURL(string: href)!, mediaType: mediaType,
+                          locations: .init(fragments: fragments, progression: 1.0 / 3.0))
+    if let selector { locator.locations.otherLocations["cssSelector"] = .string(selector) }
+    return locator
+  }
+
+  @MainActor
+  private func navigator(_ overlays: [FlutterMediaOverlay]) -> FlutterMediaOverlayNavigator {
+    let publication = Publication(manifest: Manifest(metadata: Metadata(title: "Anchor test"),
+      readingOrder: [Link(href: "chapter.xhtml", mediaType: .xhtml, duration: 36)]))
+    let navigator = FlutterMediaOverlayNavigator(publication: publication, preferences: FlutterAudioPreferences(), initialLocator: nil)
+    navigator.mediaOverlays = overlays
+    return navigator
+  }
+
+  @MainActor
+  func testTextIdMustIdentifyExactlyOneAudioFileAndOtherwiseKeepsTimeLookup() {
+    let first = cue(audio: "first.mp3#t=0,12", text: "chapter.xhtml#target")
+    let second = cue(audio: "second.mp3#t=0,12", text: "chapter.xhtml#target")
+    let cases: [(String, [FlutterMediaOverlayItem], String?)] = [
+      ("unique", [cue(audio: "first.mp3#t=0,12", text: "chapter.xhtml#other"), second], "second.mp3"),
+      ("ambiguous", [first, second], nil),
+      ("missing", [cue(audio: "first.mp3#t=0,12", text: "chapter.xhtml#other")], nil),
+      ("multiple cues in one file", [second, cue(audio: "second.mp3#t=5,12", text: "chapter.xhtml#target")], "second.mp3"),
+      ("same ID in another resource", [first, cue(audio: "second.mp3#t=0,12", text: "other.xhtml#target")], "first.mp3"),
+    ]
+    for (name, items, expected) in cases {
+      let overlays = items.map { makeOverlay([$0]) }
+      XCTAssertEqual(FlutterMediaOverlay.unambiguousItemFromTextId(in: overlays, for: anchorLocator())?.audioFile, expected, name)
+      let mapped = navigator(overlays).mapTextLocatorToMediaOverlayAudioLocator(anchorLocator())
+      XCTAssertEqual(mapped?.href.string, expected ?? "first.mp3", name)
+      XCTAssertEqual(mapped?.timeOffset, 4, name)
+    }
+  }
+
+  @MainActor
+  func testCssSelectorAndBothFragmentFormsIdentifyTheSameTrack() {
+    let reader = navigator([
+      makeOverlay([cue(audio: "first.mp3#t=0,12", text: "chapter.xhtml#other")]),
+      makeOverlay([cue(audio: "second.mp3#t=0,12", text: "chapter.xhtml#target")]),
+    ])
+    let cases = [anchorLocator(), anchorLocator(fragments: ["target", "t=4"], selector: nil),
+      anchorLocator(fragments: ["#target", "t=4"], selector: nil), anchorLocator(fragments: ["other", "t=4"])]
+    for request in cases {
+      let mapped = reader.mapTextLocatorToMediaOverlayAudioLocator(request)
+      XCTAssertEqual(mapped?.href.string, "second.mp3")
+      XCTAssertEqual(mapped?.timeOffset, 4)
+    }
+  }
+
+  func testTextIdResourceMatchingNormalizesEncodingPathsAndPublicationPrefix() {
+    let overlays = [makeOverlay([cue(audio: "second.mp3#t=0,12", text: "EPUB/my chapter.xhtml#target")])]
+    let baseURL = HTTPURL(string: "https://example.com/publication/")!
+    let hrefs = ["EPUB/my%20chapter.xhtml", "/EPUB/my%20chapter.xhtml", "EPUB/./my%20chapter.xhtml?source=bookmark#target",
+      "/publication/EPUB/my%20chapter.xhtml", "https://example.com/publication/EPUB/my%20chapter.xhtml"]
+    for href in hrefs {
+      XCTAssertEqual(FlutterMediaOverlay.unambiguousItemFromTextId(in: overlays, for: anchorLocator(href: href), baseURL: baseURL)?.audioFile,
+                     "second.mp3", href)
+    }
+    for href in ["other/my%20chapter.xhtml", "https://other.example/publication/EPUB/my%20chapter.xhtml"] {
+      XCTAssertNil(FlutterMediaOverlay.unambiguousItemFromTextId(in: overlays, for: anchorLocator(href: href), baseURL: baseURL), href)
+    }
+  }
+
+  @MainActor
+  func testEmptyMissingAndNonHtmlTextIdsLeaveTheFallbackAvailable() {
+    let overlays = [makeOverlay([cue(audio: "first.mp3#t=0,12", text: "chapter.xhtml")])]
+    for request in [anchorLocator(selector: "#"), anchorLocator(selector: nil), anchorLocator(mediaType: .mp3)] {
+      XCTAssertNil(FlutterMediaOverlay.unambiguousItemFromTextId(in: overlays, for: request))
+      XCTAssertEqual(navigator(overlays).mapTextLocatorToMediaOverlayAudioLocator(request)?.href.string, "first.mp3")
+    }
+    XCTAssertNil(FlutterMediaOverlay.unambiguousItemFromTextId(in: [], for: anchorLocator()))
+  }
+}
 
 final class FlutterMediaOverlayTocTests: XCTestCase {
   private func parse(_ narration: String, toc: [String]) -> FlutterMediaOverlay {
@@ -468,5 +548,107 @@ final class GuidedBoundaryInitializationTests: XCTestCase {
     // Then: `p2` moves to `s2`, and seeking `s2` starts at its cue.
     XCTAssertEqual(corrected.flatMap(\.items).map(\.tocHref), ["ch.xhtml#h", "ch.xhtml#h", "ch.xhtml#s2"])
     XCTAssertEqual(corrected.first?.itemFromTocHref("s2", inHref: "ch.xhtml")?.audioStart, 10)
+  }
+}
+
+final class PhysicalPageTests: XCTestCase {
+  private let pageList = [
+    Link(href: "one.xhtml#p21", title: "21"),
+    Link(href: "two.xhtml#p22", title: "22"),
+  ]
+
+  private func pages(_ documentIds: [String: [String]] = [:], _ overlays: [String]...) -> [String?] {
+    pages(pageList, documentIds, overlays)
+  }
+
+  private func pages(_ pageList: [Link], _ documentIds: [String: [String]], _ overlays: [[String]]) -> [String?] {
+    overlays
+      .map { texts in makeOverlay(texts.map { makeItem(audio: "a.mp3#t=0,1", text: $0) }) }
+      .withPhysicalPages(pageList, documentIds: documentIds)
+      .flatMap(\.items)
+      .map(\.physicalPage)
+  }
+
+  private func filesToRead(_ overlays: [String]...) -> [String] {
+    overlays
+      .map { texts in makeOverlay(texts.map { makeItem(audio: "a.mp3#t=0,1", text: $0) }) }
+      .textFilesWithUncuedPageBreaks(pageList + [Link(href: "two.xhtml#no-label")])
+  }
+
+  func testFilesWhosePageBreaksAllHaveNarrationCuesAreNotRead() {
+    XCTAssertEqual(filesToRead(["one.xhtml#p21", "one.xhtml#a"], ["two.xhtml#p22"]), [])
+  }
+
+  func testOnlyFilesWithAnUncuedPageBreakAreRead() {
+    XCTAssertEqual(filesToRead(["one.xhtml#p21", "one.xhtml#a"], ["two.xhtml#b"]), ["two.xhtml"])
+  }
+
+  func testNarratedPageBreakAdvancesThePageWithoutDocumentIds() {
+    XCTAssertEqual(pages([:], ["one.xhtml#a", "one.xhtml#p21", "one.xhtml#b"]), [nil, "21", "21"])
+  }
+
+  func testPageBreakWithoutNarrationCueAppliesToTheTextAfterIt() {
+    XCTAssertEqual(pages(["one.xhtml": ["a", "p21", "b"]], ["one.xhtml#a", "one.xhtml#b"]), [nil, "21"])
+  }
+
+  func testUncuedPageBreakAtTheStartOfAResourceAppliesToItsFirstText() {
+    XCTAssertEqual(
+      pages(["one.xhtml": ["p21", "a"], "two.xhtml": ["section", "p22", "b"]], ["one.xhtml#a"], ["two.xhtml#b"]),
+      ["21", "22"])
+  }
+
+  func testTextBeforeTheFirstPageBreakInAResourceKeepsThePreviousPage() {
+    XCTAssertEqual(
+      pages(["one.xhtml": ["p21", "a"], "two.xhtml": ["b", "p22", "c"]], ["one.xhtml#a"], ["two.xhtml#b", "two.xhtml#c"]),
+      ["21", "21", "22"])
+  }
+
+  func testItemMissingFromTheDocumentIdsFallsBackToAnExactPageBreakMatch() {
+    XCTAssertEqual(pages(["two.xhtml": ["b"]], ["two.xhtml#p22", "two.xhtml#c"]), ["22", "22"])
+  }
+
+  func testUncuedPageBreakAfterTheLastNarratedTextCarriesIntoTheNextResource() {
+    XCTAssertEqual(
+      pages(
+        [Link(href: "one.xhtml#p21", title: "21"), Link(href: "one.xhtml#p22", title: "22")],
+        ["one.xhtml": ["p21", "a", "p22"]],
+        [["one.xhtml#p21", "one.xhtml#a"], ["two.xhtml#b"]]),
+      ["21", "21", "22"])
+  }
+
+  func testPageBreakInAResourceWithoutNarrationCarriesIntoTheNextResource() {
+    XCTAssertEqual(
+      pages(
+        [Link(href: "one.xhtml#p21", title: "21"), Link(href: "image.xhtml#p22", title: "22"),
+         Link(href: "three.xhtml#p23", title: "23")],
+        [:],
+        [["one.xhtml#p21"], ["three.xhtml#b", "three.xhtml#p23"]]),
+      ["21", "22", "23"])
+  }
+
+  func testTextBeforeTheFirstPageBreakOfTheBookHasNoPage() {
+    XCTAssertEqual(pages([:], ["intro.xhtml#a"], ["one.xhtml#p21"]), [nil, "21"])
+  }
+
+  /// The page break `p2` has no narration cue; loading the overlays reads the XHTML so `b` still gets page 2.
+  func testLoadedOverlaysResolveAnUncuedPageBreakFromTheXhtml() async throws {
+    let container = BoundaryFixtureContainer(files: [
+      "sync.json": """
+        {"narration":[{"text":"ch.xhtml#a","audio":"ch.mp3#t=0,5"},{"text":"ch.xhtml#b","audio":"ch.mp3#t=5,10"}]}
+        """,
+      "ch.xhtml": #"<html><body><p id="a"/><span id="p2"/><p id="b"/></body></html>"#,
+    ])
+    let publication = Publication(manifest: Manifest(
+      metadata: Metadata(title: "Physical page test"),
+      readingOrder: [Link(href: "ch.xhtml", mediaType: .xhtml, duration: 10,
+        alternates: [Link(href: "sync.json", mediaType: MediaType("application/vnd.syncnarr+json")!)])],
+      resources: [Link(href: "ch.mp3", mediaType: .mp3)],
+      subcollections: ["pageList": [PublicationCollection(links: [Link(href: "ch.xhtml#p2", title: "2")])]]
+    ), container: container)
+
+    let loaded = await publication.getSyncNarrationMediaOverlays()
+    let overlays = try XCTUnwrap(loaded)
+
+    XCTAssertEqual(overlays.flatMap(\.items).map(\.physicalPage), [nil, "2"])
   }
 }

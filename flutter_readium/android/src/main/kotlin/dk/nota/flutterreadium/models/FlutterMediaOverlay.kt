@@ -3,6 +3,7 @@ package dk.nota.flutterreadium.models
 import android.os.Parcelable
 import dk.nota.flutterreadium.PluginLog
 import dk.nota.flutterreadium.XhtmlIdTree
+import dk.nota.flutterreadium.cleanHref
 import dk.nota.flutterreadium.getTextId
 import dk.nota.flutterreadium.progression
 import dk.nota.flutterreadium.toSeconds
@@ -156,7 +157,7 @@ data class FlutterMediaOverlay(
                     val index =
                         tree.boundaryOwner(item.textId, owner.fragment, links.map { it.href.resolve().fragment ?: "" })
                             ?: return@map item
-                    item.copy(title = links[index].title ?: "", tocHref = links[index].href.resolve())
+                    item.copy(title = links[index].title ?: item.title, tocHref = links[index].href.resolve())
                 },
         )
     }
@@ -166,7 +167,7 @@ data class FlutterMediaOverlay(
             items =
                 items.map { item ->
                     val match = toc.firstOrNull { item.tocHref?.isEquivalent(it.href.resolve()) == true }
-                    if (match == null) item else item.copy(title = match.title ?: "", tocHref = match.href.resolve())
+                    if (match == null) item else item.copy(title = match.title ?: item.title, tocHref = match.href.resolve())
                 },
         )
 
@@ -235,10 +236,31 @@ data class FlutterMediaOverlay(
         return null
     }
 
-    /**
-     * Flattens narration with resource-bound section inheritance and local heading continuation.
-     */
     companion object {
+        /**
+         * A text resource can be split over several overlays, one per audio file, and a boundary
+         * cue can use the preceding audio file. Returns the cue for the locator's text anchor only
+         * if every matching cue uses one audio file; otherwise null, so the normal lookup is used.
+         */
+        internal fun findUnambiguousItemFromTextId(
+            overlays: List<FlutterMediaOverlay?>,
+            locator: Locator,
+        ): FlutterMediaOverlayItem? {
+            if (!locator.mediaType.isHtml) return null
+            val textId = locator.getTextId()?.takeIf { it.isNotEmpty() } ?: return null
+            val href = locator.href.cleanHref()
+            return overlays
+                .flatMap { it?.items.orEmpty() }
+                .filter { item ->
+                    val textHref = Url(item.textFile)?.cleanHref()
+                    item.textId == textId && textHref != null && href.isEquivalent(textHref)
+                }.distinctBy { it.audioFile }
+                .singleOrNull()
+        }
+
+        /**
+         * Flattens narration with resource-bound section inheritance and local heading continuation.
+         */
         fun fromJson(
             json: JSONObject,
             position: Int,

@@ -69,9 +69,9 @@ class ReadiumReaderWidget extends StatefulWidget {
 
   /// Callback invoked when the user taps an image in the EPUB.
   ///
-  /// Fired on iOS and Android (when supported). On Android the kotlin-toolkit
-  /// does not yet expose a target-element API, so this callback never fires
-  /// there. On iOS it uses swift-toolkit's `ImageContentElement` SPI.
+  /// On iOS and Android, setting this makes image taps replace page turns and
+  /// the controls toggle. Images inside links follow the link instead. Whether
+  /// a callback is set is read once, when the reader view is created.
   final ValueChanged<ImageTapEvent>? onImageTapped;
 
   /// Called when the reader follows an internal link, with the position before
@@ -323,6 +323,7 @@ class _ReadiumReaderWidgetState extends State<ReadiumReaderWidget> implements Re
       'preloadNextPositionCount': widget.preloadNextPositionCount,
       'disablePageTurnsWhileScrolling': widget.disablePageTurnsWhileScrolling,
       'allowScreenReaderNavigation': widget.allowScreenReaderNavigation,
+      'handlesImageTaps': widget.onImageTapped != null,
       'fontFamilyDeclarations': widget.fontFamilyDeclarations.map((font) => font.toMap()).toList(),
       if (widget.selectionActions.isNotEmpty)
         'selectionActions': widget.selectionActions.map((a) => a.toJson()).toList(),
@@ -396,8 +397,12 @@ class _ReadiumReaderWidgetState extends State<ReadiumReaderWidget> implements Re
 
   void _cleanup() {
     _log.d('cleanup ${_channel?.name}!');
+    // A reader disposed after a newer one registered must not unregister the newer one.
     // ignore: invalid_use_of_protected_member
-    _readium.currentReaderWidget = null;
+    if (identical(_readium.currentReaderWidget, this)) {
+      // ignore: invalid_use_of_protected_member
+      _readium.currentReaderWidget = null;
+    }
   }
 
   Locator? _currentLocator;

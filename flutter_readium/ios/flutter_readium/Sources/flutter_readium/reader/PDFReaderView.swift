@@ -38,17 +38,18 @@ public class PDFReaderView: NSObject, FlutterPlatformView, ReadiumReaderView, PD
     frame: CGRect,
     viewIdentifier viewId: Int64,
     arguments args: Any?,
-    registrar: FlutterPluginRegistrar
+    registrar: FlutterPluginRegistrar,
+    publication: Publication
   ) {
     Log.reader.info("init")
     let creationParams = args as! Dictionary<String, Any?>
 
-    let publication = FlutterReadiumPlugin.instance!.getCurrentPublication()!
     self.publication = publication
     self.publicationIdentifier = publication.metadata.identifier
 
     let locatorStr = creationParams["initialLocator"] as? String
-    let locator = locatorStr == nil ? nil : try! Locator(legacyJSONString: locatorStr!)
+    // `try?`: a malformed persisted locator opens at the start instead of crashing.
+    let locator = locatorStr.flatMap { try? Locator(legacyJSONString: $0) }
     Log.reader.debug("publication = \(publication)")
 
     channel = ReadiumReaderChannel(
@@ -236,7 +237,7 @@ public class PDFReaderView: NSObject, FlutterPlatformView, ReadiumReaderView, PD
           .filter { $0.0 <= position }
           .max(by: { $0.0 < $1.0 })?.1
         if let entry = tocEntry {
-          resultLocator.title = entry.title
+          resultLocator.title = entry.title ?? resultLocator.title
           resultLocator.locations.otherLocations["tocHref"] = .string(entry.href)
         }
       }
@@ -270,9 +271,13 @@ public class PDFReaderView: NSObject, FlutterPlatformView, ReadiumReaderView, PD
     Log.reader.debug("onMethodCall: \(call.method)")
     switch call.method {
     case "go":
-      let args = call.arguments as! [Any?]
-      let locator = try! Locator(legacyJSONString: args[0] as! String, warnings: readiumBugLogger)!
-      let animated = args[1] as? Bool ?? false
+      let args = call.arguments as? [Any?]
+      guard let locatorStr = args?.first as? String,
+            let locator = try? Locator(legacyJSONString: locatorStr, warnings: readiumBugLogger) else {
+        Log.reader.warn("go: failed to parse locator argument; ignoring navigation request")
+        return result(false)
+      }
+      let animated = args?.dropFirst().first as? Bool ?? false
 
       Task.detached(priority: .high) {
         let success = await self.goToLocator(locator, animated: animated)

@@ -3,7 +3,8 @@ import {
   AudioNavigatorConfiguration,
   AudioNavigatorListeners,
 } from "@readium/navigator";
-import { getTime, Locator, LocatorLocations, Timeline } from "@readium/shared";
+import { getTime, Locator, LocatorLocations } from "@readium/shared";
+import { findAudioTocLink, flattenToc, withTocLink } from "./locatorEnrich";
 import { createLogger } from "../utils/ReadiumPluginLogger";
 import { ReadiumPublication, findLinkByHref } from "../utils/ReadiumExtensions";
 import { audioPreferencesFromJson } from "../preferences/FlutterAudioPreferences";
@@ -164,28 +165,57 @@ function withTotalProgression(
 }
 
 /**
- * Returns a copy of `locator` with `tocHref` injected into
- * `locations.otherLocations`. Used by plain audiobook sessions to propagate the
- * current ToC chapter href so Dart-side `Locator.locations.tocHref` is populated.
- * No-op when `tocHref` is undefined.
+ * Fills a missing `t=` fragment and `progression` from playback, as iOS and Android always
+ * emit both. Upstream `go()` keeps the caller's locations, and a locator built from a ToC
+ * link has neither; while paused, no position poll replaces it. Without `nav` (audiobook
+ * stopped), a missing time is the track start, where playback from that locator begins.
  */
-export function withTocHref(locator: Locator, tocHref: string | undefined): Locator {
-  if (!tocHref) return locator;
-  const merged = new Map<string, any>(locator.locations?.otherLocations ?? []);
-  merged.set("tocHref", tocHref);
+function withPlaybackTime(
+  locator: Locator,
+  publication: ReadiumPublication,
+  nav: AudioNavigator | undefined
+): Locator {
+  const ownTime = getTime(locator.locations);
+  if (ownTime !== undefined && locator.locations?.progression !== undefined) return locator;
+  const time = ownTime ?? nav?.currentTime ?? 0;
+  const duration =
+    nav && nav.duration > 0
+      ? nav.duration
+      : findLinkByHref(publication.readingOrder.items, locator.href)?.duration;
+  const progression =
+    locator.locations?.progression ??
+    (duration ? Math.min(1, Math.max(0, time / duration)) : undefined);
   return new Locator({
-    href: locator.href,
-    type: locator.type,
-    title: locator.title,
-    text: locator.text,
+    ...locator,
     locations: new LocatorLocations({
-      fragments: locator.locations?.fragments,
-      progression: locator.locations?.progression,
-      position: locator.locations?.position,
-      totalProgression: locator.locations?.totalProgression,
-      otherLocations: merged,
+      ...locator.locations,
+      fragments:
+        ownTime === undefined
+          ? [...(locator.locations?.fragments ?? []), `t=${time}`]
+          : locator.locations?.fragments,
+      progression,
     }),
   });
+}
+
+/**
+ * Builds the fill-in every plain-audiobook locator gets before it reaches Dart: playback
+ * time and progression, `totalProgression`, and the chapter `title` and `tocHref` from the
+ * ToC entry playing at that time (else the track title), like iOS. Upstream `go()` keeps
+ * the caller's locator, so none of these fields can be assumed present.
+ */
+export function makePlainAudioLocatorEnricher(
+  publication: ReadiumPublication
+): (locator: Locator, nav?: AudioNavigator) => Locator {
+  const computeTotalProgression = makeAudioTotalProgressionFn(publication);
+  const flatToc = flattenToc(publication.toc?.items ?? []);
+  return (locator, nav) => {
+    const timed = withPlaybackTime(locator, publication, nav);
+    const withProgression = withTotalProgression(timed, computeTotalProgression(timed));
+    const tocLink = findAudioTocLink(locator.href, getTime(timed.locations), flatToc, publication.baseURL);
+    const title = findLinkByHref(publication.readingOrder.items, locator.href)?.title ?? locator.title;
+    return withTocLink(new Locator({ ...withProgression, title }), tocLink);
+  };
 }
 
 export function buildStatePayload(
@@ -394,6 +424,8 @@ export function seekAudioAndResume(
     log.debug("seekAudioAndResume: already at target", audioLocator.href, audioLocator.locations?.fragments?.[0] ?? "");
     if (resumePlaying) {
       resume(nav); // pauses first, which forces a paused→playing transition
+    } else {
+      pauseIfPlaying(nav); // as the seek below does, so the target never decides the play state
     }
     return Promise.resolve();
   }
@@ -427,6 +459,12 @@ export function seekAudioAndResume(
 // Re-enabled whenever a fresh AudioNavigator is created (see FlutterAudioNavigator.create).
 let _emissionsEnabled = true;
 
+/**
+ * Navigators a recovery rebuild has replaced. Each rebuild runs its own `create()`, whose
+ * listeners keep a binding to their own navigator after a later rebuild replaces it.
+ */
+const retiredNavigators = new WeakSet<AudioNavigator>();
+
 /** Enable/disable audio navigator emissions (text/state/visual sync). */
 export function setAudioEmissionsEnabled(enabled: boolean): void {
   log.debug(`Audio emissions ${enabled ? "enabled" : "disabled"}`);
@@ -441,8 +479,8 @@ function _emitState(
   alsoText: boolean,
   computeTotalProgression: (locator: Locator) => number | undefined,
   publicationTotalDurationMs: number | undefined,
-  onTextLocatorChanged?: (locator: Locator, durationMs: number | undefined) => void,
-  getTocHref?: () => string | undefined
+  onTextLocatorChanged: ((locator: Locator, durationMs: number | undefined) => void) | undefined,
+  enrichPlainLocator: (locator: Locator, nav: AudioNavigator) => Locator
 ): void {
   if (!_emissionsEnabled) {
     log.debug(
@@ -481,10 +519,7 @@ function _emitState(
       onTextLocatorChanged?.(textLocator, undefined);
     }
   } else {
-    const enriched = withTocHref(
-      withTotalProgression(locator, computeTotalProgression(locator)),
-      getTocHref?.()
-    );
+    const enriched = enrichPlainLocator(locator, nav);
     const totalProgressDuration = makeTotalProgressDurationMs(
       enriched,
       publicationTotalDurationMs
@@ -520,13 +555,11 @@ function resolveAudioResourceUrl(
  * Classifies an audio error, running the HTTP diagnostic probe (see
  * `AudioStreamHttpProbe.ts`) first.
  *
- * The probe only runs when it could change the outcome: skipped entirely for
- * `MEDIA_ERR_ABORTED` (already `ignore`, and firing a CORS fetch during
- * teardown/seek would be pure overhead) and `MEDIA_ERR_DECODE` (already a
- * conclusive terminal failure — a bad HTTP status can't explain a decode
- * error, and a *good* status would be misleading: the file is reachable but
- * still unplayable). For every other code the probe result — when conclusive
- * — supersedes the MediaError-only classification; an inconclusive probe
+ * The probe is skipped for `MEDIA_ERR_ABORTED` (already `ignore`, and firing a
+ * CORS fetch during teardown/seek would be pure overhead). For `MEDIA_ERR_DECODE`
+ * it tells a broken track (served as audio) from an error page the browser tried
+ * to decode. For every code the probe result — when conclusive — supersedes the
+ * MediaError-only classification; an inconclusive probe
  * (timeout/thrown-while-online/opaque) falls back to it unchanged.
  */
 async function classifyWithProbe(
@@ -538,10 +571,10 @@ async function classifyWithProbe(
   const code = (mediaError as MediaErrorLike | null | undefined)?.code;
 
   let action: AudioStreamErrorAction = fallback;
-  if (code !== MEDIA_ERR_ABORTED && code !== MEDIA_ERR_DECODE) {
+  if (code !== MEDIA_ERR_ABORTED) {
     const url = resolveAudioResourceUrl(publication, href);
     if (url) {
-      const probed = await probeAudioStreamHttpStatus(url);
+      const probed = await probeAudioStreamHttpStatus(url, { decodeError: code === MEDIA_ERR_DECODE });
       if (probed) action = probed;
     }
   }
@@ -664,11 +697,13 @@ export class FlutterAudioNavigator {
         initialPosition: Locator,
         preferencesJsonString: string,
         setNav: (nav: AudioNavigator) => void
-      ) => Promise<void>)
+      ) => Promise<boolean>)
     | undefined;
   private static _playbackIntentHandler: ((requested: boolean) => void) | undefined;
   /** Incremented on close/stop so stale async callbacks can self-suppress. */
   private static _sessionGeneration = 0;
+  /** Cancels each `create()` whose navigator is not installed yet. See `resetRecovery`. */
+  private static _pendingCreations = new Set<() => void>();
 
   /**
    * Clears the terminal-failure latch and rebuilds playback at the last known
@@ -709,6 +744,9 @@ export class FlutterAudioNavigator {
    *  so a stale latch/controller can't leak into the next audiobook session. */
   static resetRecovery(): void {
     this._sessionGeneration += 1;
+    // No one else owns a navigator that is not installed yet. Destroy it now, before the next
+    // session builds its own: `destroy()` clears the page-wide `navigator.mediaSession`.
+    for (const cancel of [...this._pendingCreations]) cancel();
     this._recovery?.dispose();
     this._recovery = undefined;
     this._recreateSession = undefined;
@@ -717,6 +755,10 @@ export class FlutterAudioNavigator {
 
   // See Readium's guide on ts-toolkit AudioNavigator configuration:
   // https://github.com/readium/ts-toolkit/blob/develop/navigator/docs/audio/ConfiguringAudioNavigator.md
+  /**
+   * Resolves true once a navigator is installed through `setNav`, and false when the session
+   * was closed first, so the caller must not continue setting up playback.
+   */
   static async create(
     publication: ReadiumPublication,
     initialPosition: Locator | undefined,
@@ -738,7 +780,7 @@ export class FlutterAudioNavigator {
      *  controller instead of constructing a new one — a fresh controller would
      *  silently replace `_recovery` and reset its attempt budget/latch. */
     recoveryController?: AudioStreamRecoveryController
-  ): Promise<void> {
+  ): Promise<boolean> {
     const tracks = publication.readingOrder.items.length;
     log.info(
       `Initializing AudioNavigator with ${tracks} track(s)`,
@@ -777,18 +819,36 @@ export class FlutterAudioNavigator {
     const computeTotalProgression = makeAudioTotalProgressionFn(publication);
     const publicationTotalDurationMs = makePublicationTotalDurationMs(publication);
 
-    // Build the publication timeline so we can extract the current ToC chapter
-    // href from `timelineItemChanged` events. Only used on the plain audiobook
-    // path (no locatorMapper); Media Overlay items already carry `tocHref` via
-    // `SyncNarrationItem.tocHref` (enriched by `enrichItemsWithToc`).
-    const timeline = locatorMapper ? undefined : Timeline.build(publication);
-    let currentTocHref: string | undefined;
-    const getTocHref = timeline ? () => currentTocHref : undefined;
+    // Plain audiobooks only: Media Overlay items already carry their ToC entry
+    // (`SyncNarrationItem.tocHref`, enriched by `enrichItemsWithToc`).
+    const enrichPlainLocator = makePlainAudioLocatorEnricher(publication);
 
     // Assigned after listener construction. Some timeout/error paths can run
     // before assignment, so cleanup guards every direct use.
     let nav: AudioNavigator | undefined;
     let createCancelled = false;
+    // Settles `ready` below. A recovery rebuild during the first load installs its own
+    // navigator, which never fires this session's `trackLoaded`.
+    let settleReady: (installed: boolean) => void = () => {};
+    // Destroys the navigator built here at most once. A second `destroy()` after the next
+    // session started would clear that session's media controls.
+    let uninstalledNavDestroyed = false;
+    const destroyUninstalledNav = () => {
+      if (uninstalledNavDestroyed) return;
+      uninstalledNavDestroyed = true;
+      try {
+        nav?.stop();
+        nav?.destroy();
+      } catch (destroyError) {
+        log.warn("AudioNavigator cleanup before install failed", destroyError);
+      }
+    };
+    const cancelCreation = () => {
+      createCancelled = true;
+      resetResourceLoadingWatchdog();
+      destroyUninstalledNav();
+      settleReady(false);
+    };
     let lastPositionLogKey = "";
 
     const recoveryPolicy = getCurrentAudioRecoveryPolicy();
@@ -811,7 +871,7 @@ export class FlutterAudioNavigator {
     }
 
     function armResourceLoadingWatchdog(): void {
-      if (!nav || !recovery || recovery.isSuppressed() || !playbackRequested) {
+      if (!nav || !recovery || recovery.isSuppressed() || !playbackRequested || isDisposed()) {
         resetResourceLoadingWatchdog();
         return;
       }
@@ -826,7 +886,7 @@ export class FlutterAudioNavigator {
     }
 
     function updateResourceLoadingWatchdog(): void {
-      if (!nav || !recovery || recovery.isSuppressed() || !playbackRequested) {
+      if (!nav || !recovery || recovery.isSuppressed() || !playbackRequested || isDisposed()) {
         resetResourceLoadingWatchdog();
         return;
       }
@@ -879,13 +939,8 @@ export class FlutterAudioNavigator {
       recovery = recoveryController ?? new AudioStreamRecoveryController(
         {
           emitError: (message, code, data) => bridge.emitError(message, code, data),
-          setPinnedState: (state) => {
-            if (isDisposed()) return;
-            if (!nav) return;
-            // Media Overlay states must carry the mapped text locator, like every other emission.
-            if (locatorMapper) emit(state, undefined, false);
-            else window.updateTimebasedPlayerState?.(buildStatePayload(state, nav));
-          },
+          // Pinned states carry the same enriched locator as every other emission.
+          setPinnedState: (state) => emit(state, undefined, false),
           stopPlayback: () => {
             if (isDisposed()) return;
             playbackRequested = false;
@@ -898,7 +953,11 @@ export class FlutterAudioNavigator {
               href,
               publication,
               () => nav?.currentLocator,
-              () => { nav?.stop(); nav?.destroy(); },
+              () => {
+                if (nav) retiredNavigators.add(nav);
+                nav?.stop();
+                nav?.destroy();
+              },
               preferencesJsonString,
               setNav,
               locatorMapper,
@@ -906,7 +965,7 @@ export class FlutterAudioNavigator {
               pollIntervalOverrideMs,
               bridge,
               recovery!,
-              (n) => { nav = n; },
+              (n) => { nav = n; settleReady(true); },
               recoveryPolicy.connectionTimeoutSeconds * 1000,
               isDisposed
             ),
@@ -939,7 +998,8 @@ export class FlutterAudioNavigator {
       locator: Locator | undefined,
       alsoText: boolean
     ) => {
-      if (!nav) return;
+      // Emissions are re-enabled per session, so a closed session must check its own generation.
+      if (!nav || isDisposed()) return;
       _emitState(
         state,
         nav,
@@ -949,22 +1009,25 @@ export class FlutterAudioNavigator {
         computeTotalProgression,
         publicationTotalDurationMs,
         onTextLocatorChanged,
-        getTocHref
+        enrichPlainLocator
       );
     };
 
     // Promise that resolves once the first track is loaded and the navigator is
     // ready for playback. Callers awaiting create() will block until this point,
     // preventing race conditions where Dart calls play() before the navigator is set.
-    const ready = new Promise<void>((resolve) => {
+    const ready = new Promise<boolean>((resolve) => {
+      settleReady = (installed) => {
+        FlutterAudioNavigator._pendingCreations.delete(cancelCreation);
+        resolve(installed);
+      };
       let resolved = false;
 
       const listeners: AudioNavigatorListeners = {
         trackLoaded: (_media) => {
           if (createCancelled || isDisposed()) {
-            nav?.stop();
-            nav?.destroy();
-            resolve();
+            destroyUninstalledNav();
+            settleReady(false);
             return;
           }
           if (!nav) return;
@@ -972,7 +1035,7 @@ export class FlutterAudioNavigator {
             resolved = true;
             log.info("AudioNavigator ready (first track loaded)");
             setNav(nav);
-            resolve();
+            settleReady(true);
           }
         },
         positionChanged: (locator) => {
@@ -987,13 +1050,7 @@ export class FlutterAudioNavigator {
 
           updateResourceLoadingWatchdog();
         },
-        timelineItemChanged: (item) => {
-          if (timeline && item) {
-            const link = timeline.linkFor(item);
-            currentTocHref = link?.href;
-            log.debug("timelineItemChanged", item.title, "→ tocHref:", currentTocHref ?? "(none)");
-          }
-        },
+        timelineItemChanged: () => {},
         play: (locator) => {
           log.info("play event", locator?.href, locator?.locations?.fragments?.[0] ?? "");
           playbackRequested = true;
@@ -1032,7 +1089,8 @@ export class FlutterAudioNavigator {
           emit(isStalled ? "loading" : nav.isPlaying ? "playing" : "paused", undefined, false);
         },
         error: (mediaError, locator) => {
-          if (!nav) return;
+          // A destroyed navigator's element can still report its aborted load.
+          if (!nav || isDisposed()) return;
           log.error("AudioNavigator error:", mediaError, "locator:", locator?.href);
           resetResourceLoadingWatchdog();
           if (!recovery) {
@@ -1041,11 +1099,23 @@ export class FlutterAudioNavigator {
             return;
           }
           const activeRecovery = recovery;
+          const failedNav = nav;
+          const failedResource = nav.currentLocator.href;
           const href = (locator ?? nav.currentLocator).href;
           const message = `AudioNavigator error (code=${(mediaError as { code?: number })?.code ?? "unknown"})`;
-          void classifyWithProbe(mediaError, href, publication).then((action) =>
-            activeRecovery.handle(message, action, href)
-          );
+          void classifyWithProbe(mediaError, href, publication).then((action) => {
+            // The probe can take seconds. A verdict on a track the user has since left, or on a
+            // replaced navigator, must not stop what plays now.
+            if (
+              isDisposed() ||
+              retiredNavigators.has(failedNav) ||
+              failedNav.currentLocator.href !== failedResource
+            ) {
+              log.info("Discarding probe result for a resource that is no longer playing", href);
+              return;
+            }
+            activeRecovery.handle(message, action, href);
+          });
         },
         metadataLoaded: (_metadata) => {},
         seeking: (_isSeeking) => {},
@@ -1058,6 +1128,7 @@ export class FlutterAudioNavigator {
 
       nav = new AudioNavigator(publication, listeners, initialPosition, configuration);
     });
+    FlutterAudioNavigator._pendingCreations.add(cancelCreation);
 
     try {
       return await withTimeout(
@@ -1067,18 +1138,16 @@ export class FlutterAudioNavigator {
       );
     } catch (error) {
       const timedOut = error instanceof TimeoutError;
-      createCancelled = true;
-      resetResourceLoadingWatchdog();
-      if (!isDisposed()) {
-        try {
-          nav?.stop();
-          nav?.destroy();
-        } catch (destroyError) {
-          log.warn("AudioNavigator cleanup after create timeout failed", destroyError);
-        }
-        if (timedOut && emitCreateTimeoutError && !locatorMapper) {
-          log.warn("AudioNavigator initial create timed out", initialPosition?.href ?? "(initial track)");
-        }
+      // Not installed, because `ready` settles as soon as any navigator is.
+      cancelCreation();
+      if (isDisposed()) {
+        // The caller already closed this session. Rejecting now would surface a stale error
+        // in, or make openPublication's error path close, whatever publication is open now.
+        log.info("AudioNavigator create ended after its session closed", timedOut ? "(timed out)" : "");
+        return false;
+      }
+      if (timedOut && emitCreateTimeoutError && !locatorMapper) {
+        log.warn("AudioNavigator initial create timed out", initialPosition?.href ?? "(initial track)");
       }
       // Give the timeout a typed code so Dart stops matching on the message
       // (was previously string-matched via `_convertToNativeCode`).
@@ -1100,5 +1169,4 @@ export class FlutterAudioNavigator {
 export const __testing__ = {
   AudioResourceLoadingWatchdog,
   makeAudioTotalProgressionFn,
-  withTocHref,
 };

@@ -13,6 +13,7 @@ jest.mock("@readium/navigator", () => ({
       capturedInitial = initial;
     }
     async load() {}
+    async destroy() {}
   },
   WebPubNavigator: class {},
   FrameManager: class {},

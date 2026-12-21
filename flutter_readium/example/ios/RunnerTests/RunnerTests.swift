@@ -1,3 +1,5 @@
+import AVFoundation
+import Flutter
 import XCTest
 import ReadiumNavigator
 import ReadiumShared
@@ -214,15 +216,186 @@ final class AudioRecoveryPolicyTests: XCTestCase {
   func testExponentialBackoffDelays() {
     let policy = AudioRecoveryPolicy()
     XCTAssertEqual(policy.maxAttempts, 3)
-    XCTAssertFalse(policy.recoverOnResourceLoadingTimeout)
+    XCTAssertTrue(policy.recoverOnResourceLoadingTimeout)
     XCTAssertEqual(policy.delay(forAttempt: 1), 1.0)
     XCTAssertEqual(policy.delay(forAttempt: 2), 2.0)
     XCTAssertEqual(policy.delay(forAttempt: 3), 4.0)
   }
 
-  func testLoadingTimeoutRecoveryOptInParsesAndInvalidValueDefaultsFalse() {
-    XCTAssertTrue(AudioRecoveryPolicy.fromMap(["recoverOnResourceLoadingTimeout": true]).recoverOnResourceLoadingTimeout)
-    XCTAssertFalse(AudioRecoveryPolicy.fromMap(["recoverOnResourceLoadingTimeout": "true"]).recoverOnResourceLoadingTimeout)
+  func testLoadingTimeoutRecoveryParsesAndInvalidValueDefaultsTrue() {
+    XCTAssertFalse(AudioRecoveryPolicy.fromMap(["recoverOnResourceLoadingTimeout": false]).recoverOnResourceLoadingTimeout)
+    XCTAssertTrue(AudioRecoveryPolicy.fromMap(["recoverOnResourceLoadingTimeout": "false"]).recoverOnResourceLoadingTimeout)
+  }
+}
+
+final class AudioSessionConfigTests: XCTestCase {
+  @MainActor
+  func testEnablingMicrophoneWaitsBeforeCompleting() async {
+    let original = AudioSessionConfig.current
+    defer { AudioSessionConfig.current = original }
+    AudioSessionConfig.current = AudioSessionConfig.readiumDefault
+    let plugin = FlutterReadiumPlugin()
+    let completed = expectation(description: "configuration completed")
+    let started = ProcessInfo.processInfo.systemUptime
+    plugin.handle(FlutterMethodCall(methodName: "setAudioSessionConfig", arguments: [
+      "keepMicrophoneAvailable": true
+    ])) { _ in
+      XCTAssertGreaterThanOrEqual(ProcessInfo.processInfo.systemUptime - started, 0.19)
+      completed.fulfill()
+    }
+    await fulfillment(of: [completed], timeout: 2)
+    XCTAssertEqual(AudioSessionConfig.current, AudioSessionConfig.microphoneAvailable)
+  }
+
+  func testDefaultsToReadiumSession() {
+    XCTAssertEqual(AudioSessionConfig.fromMap(nil), AudioSessionConfig.readiumDefault)
+    XCTAssertEqual(AudioSessionConfig.fromMap([:]), AudioSessionConfig.readiumDefault)
+    XCTAssertEqual(
+      AudioSessionConfig.fromMap(["keepMicrophoneAvailable": false]), AudioSessionConfig.readiumDefault)
+  }
+
+  func testKeepMicrophoneAvailableUsesASessionIOSAccepts() throws {
+    let config = AudioSessionConfig.fromMap(["keepMicrophoneAvailable": true])
+    XCTAssertEqual(config.category, .playAndRecord)
+    // Without these, books play through the earpiece and A2DP and AirPlay routes disappear.
+    XCTAssertEqual(config.options, [.defaultToSpeaker, .allowBluetoothA2DP, .allowAirPlay])
+
+    // iOS throws on an invalid combination, and Readium only logs that error.
+    let session = AVAudioSession.sharedInstance()
+    let (category, mode, policy, options) = (
+      session.category, session.mode, session.routeSharingPolicy, session.categoryOptions
+    )
+    defer { try? session.setCategory(category, mode: mode, policy: policy, options: options) }
+    try session.setCategory(
+      config.category, mode: config.mode, policy: config.routeSharingPolicy, options: config.options)
+  }
+}
+
+final class TTSSessionTests: XCTestCase {
+  @MainActor
+  func testDisposingNavigatorReleasesSynthesizerAndItsSessionUser() async {
+    let publication = Publication(
+      manifest: Manifest(
+        metadata: Metadata(title: "Speech"),
+        readingOrder: [Link(href: "chapter.xhtml", mediaType: .xhtml)]),
+      servicesBuilder: .init(content: DefaultContentService.makeFactory(resourceContentIteratorFactories: [])))
+    let navigator = FlutterTTSNavigator(publication: publication, initialLocator: nil)
+    navigator.initNavigator()
+    weak var synthesizer = navigator.synthesizer
+    XCTAssertNotNil(synthesizer)
+
+    navigator.dispose()
+
+    // Readium posts the stopped state asynchronously before it releases the synthesizer.
+    for _ in 0..<100 where synthesizer != nil {
+      try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    withExtendedLifetime(navigator) {
+      XCTAssertNil(synthesizer)
+    }
+  }
+}
+
+final class MicrophoneAudioSessionTests: XCTestCase {
+  private final class Navigator: AudioSessionUser {
+    func play() {}
+  }
+
+  private final class FakeSession: AudioSessionManaging {
+    var starts: [ObjectIdentifier] = []
+    var ends = 0
+    var playing: [Bool] = []
+
+    func start(with user: AudioSessionUser, isPlaying: Bool) { starts.append(ObjectIdentifier(user)) }
+    func end(for user: AudioSessionUser) { ends += 1 }
+    func user(_ user: AudioSessionUser, didChangePlaying isPlaying: Bool) { playing.append(isPlaying) }
+  }
+
+  @MainActor
+  func testSessionStaysWithOneUserWhenPlaybackMovesToAnotherBook() async {
+    let readium = FakeSession()
+    let session = MicrophoneAudioSession(delegate: readium)
+    let first = Navigator()
+    let second = Navigator()
+
+    session.start(with: first, isPlaying: false)
+    session.user(first, didChangePlaying: true)
+    session.start(with: second, isPlaying: false)
+    session.user(second, didChangePlaying: true)
+    // The first navigator is released late and must not mark the second as paused.
+    session.user(first, didChangePlaying: false)
+    session.end(for: first)
+    await Task { @MainActor in }.value
+
+    XCTAssertEqual(Set(readium.starts).count, 1)
+    XCTAssertEqual(readium.playing, [true, true])
+
+    session.end(for: second)
+    await Task { @MainActor in }.value
+
+    XCTAssertEqual(readium.playing, [true, true, false])
+    XCTAssertEqual(readium.ends, 0)
+  }
+}
+
+final class BackgroundPlaybackGapTests: XCTestCase {
+  func testSameResourceAdvancesAfterHalfASecond() {
+    XCTAssertFalse(playbackAdvancedPastGap(fromResourceIndex: 2, time: 10, toResourceIndex: 2, time: 10.5))
+    XCTAssertTrue(playbackAdvancedPastGap(fromResourceIndex: 2, time: 10, toResourceIndex: 2, time: 10.6))
+  }
+
+  func testNextResourceAdvancesOnceItIsAudible() {
+    XCTAssertFalse(playbackAdvancedPastGap(fromResourceIndex: 2, time: 300, toResourceIndex: 3, time: 0))
+    XCTAssertTrue(playbackAdvancedPastGap(fromResourceIndex: 2, time: 300, toResourceIndex: 3, time: 0.6))
+  }
+}
+
+final class StallCheckTests: XCTestCase {
+  func testPlaybackMovedNeedsPlayingAndProgress() {
+    XCTAssertFalse(playbackMoved(isPlaying: false, resourceChanged: true, time: 20, lastTime: 10))
+    XCTAssertFalse(playbackMoved(isPlaying: true, resourceChanged: false, time: 10.1, lastTime: 10))
+    XCTAssertTrue(playbackMoved(isPlaying: true, resourceChanged: false, time: 10.2, lastTime: 10))
+  }
+
+  func testPlaybackMovedCountsABackwardSeekAndANewResource() {
+    XCTAssertTrue(playbackMoved(isPlaying: true, resourceChanged: false, time: 60, lastTime: 120))
+    XCTAssertTrue(playbackMoved(isPlaying: true, resourceChanged: true, time: 0, lastTime: 0))
+  }
+
+  func testBufferStateMapping() {
+    XCTAssertEqual(stallBufferState(status: .failed, isLikelyToKeepUp: true, isBufferFull: true), .failed)
+    XCTAssertEqual(stallBufferState(status: .unknown, isLikelyToKeepUp: true, isBufferFull: false), .buffering)
+    XCTAssertEqual(stallBufferState(status: .readyToPlay, isLikelyToKeepUp: false, isBufferFull: false), .buffering)
+    XCTAssertEqual(stallBufferState(status: .readyToPlay, isLikelyToKeepUp: true, isBufferFull: false), .ready)
+    XCTAssertEqual(stallBufferState(status: .readyToPlay, isLikelyToKeepUp: false, isBufferFull: true), .ready)
+  }
+
+  func testReadErrorWaitsWhileTheItemIsWatchedOrStillPlaying() {
+    XCTAssertTrue(readErrorCanWaitForStallCheck(stallCheckRunning: true, isPlaying: false, bufferState: .failed))
+    XCTAssertTrue(readErrorCanWaitForStallCheck(stallCheckRunning: false, isPlaying: true, bufferState: .unknown))
+    XCTAssertFalse(readErrorCanWaitForStallCheck(stallCheckRunning: false, isPlaying: true, bufferState: .failed))
+    XCTAssertFalse(readErrorCanWaitForStallCheck(stallCheckRunning: false, isPlaying: false, bufferState: .ready))
+  }
+}
+
+final class ReadiumAVPlayerLookupTests: XCTestCase {
+  // Fails when a toolkit update renames or wraps the private player. The stall check then
+  // resumes blindly; see FlutterAudioNavigator.handlePlaybackStalled.
+  func testFindsThePrivatePlayerOfTheToolkitNavigator() {
+    let navigator = AudioNavigator(publication: Publication(manifest: Manifest(
+      metadata: Metadata(title: "Audiobook"),
+      readingOrder: [Link(href: "track1.mp3", mediaType: .mp3)])))
+    // The player is created lazily; pause() touches it without loading anything.
+    navigator.pause()
+    XCTAssertNotNil(readiumAVPlayer(in: navigator))
+  }
+
+  func testWaitOnStallTurnsOnWaitingForTheToolkitPlayer() {
+    let navigator = AudioNavigator(publication: Publication(manifest: Manifest(
+      metadata: Metadata(title: "Audiobook"),
+      readingOrder: [Link(href: "track1.mp3", mediaType: .mp3)])))
+    waitOnStall(in: navigator)
+    XCTAssertEqual(readiumAVPlayer(in: navigator)?.automaticallyWaitsToMinimizeStalling, true)
   }
 }
 

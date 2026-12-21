@@ -15,7 +15,11 @@ public class NowPlayingInfoUpdater {
   public var timebase: ControlPanelTimebase
   internal var publication: Publication
   internal var lastReportedChapterNo: Int?
-  private var coverSub: Set<AnyCancellable> = []
+  private var coverSub: AnyCancellable?
+  /// Targets this updater added, so it removes only its own and not another session's.
+  internal private(set) var commandTargets: [(command: MPRemoteCommand, token: Any)] = []
+  /// Set by `dispose()`: a play that resumes after it must not register anything again.
+  private var isDisposed = false
 
   lazy var fallbackChapterTitle: LocalizedString = LocalizedString.localized([
     "en": "Chapter",
@@ -47,7 +51,9 @@ public class NowPlayingInfoUpdater {
     }
   }
 
+  @MainActor
   public func setupNowPlayingInfo() {
+    guard !isDisposed else { return }
     let nowPlaying = NowPlayingInfo.shared
 
     // Initial publication metadata.
@@ -57,12 +63,11 @@ public class NowPlayingInfoUpdater {
       chapterCount: publication.readingOrder.count
     )
 
-    // Update the artwork once cover is loaded.
-    $cover
+    // Update the artwork once cover is loaded. Replaces the sink from an earlier call.
+    coverSub = $cover
       .sink { cover in
         nowPlaying.media?.artwork = cover
       }
-      .store(in: &coverSub)
   }
 
   public func updatePlaybackFromInfo(_ info: MediaPlaybackInfo, withSpeedSetting speed: Double?) {
@@ -85,9 +90,24 @@ public class NowPlayingInfoUpdater {
     )
   }
 
+  @MainActor
   public func clearNowPlaying() {
     NowPlayingInfo.shared.clear()
-    coverSub.forEach { $0.cancel() }
+    coverSub = nil
+  }
+
+  /// Removes the targets for good. Not on TTS stopped: it arrives late, after a new play may
+  /// have set up its targets.
+  @MainActor
+  public func dispose() {
+    isDisposed = true
+    clearNowPlaying()
+    removeCommandTargets()
+  }
+
+  private func removeCommandTargets() {
+    commandTargets.forEach { $0.command.removeTarget($0.token) }
+    commandTargets = []
   }
 
   private func makePlaybackState(from info: MediaPlaybackInfo, speed: Double) -> (duration: Double?, elapsedTime: Double?, rate: Double) {
@@ -172,16 +192,21 @@ public class NowPlayingInfoUpdater {
 
   // MARK: Control Center
 
+  /// Replaces the targets from an earlier call, so calling it again does not run a press twice.
+  @MainActor
   public func setupCommandCenterControls(
     preferredIntervals: [Double],
     skipTrackEnabled: Bool = false,
     seekToEnabled: Bool = false,
     timebasedNavigator: FlutterTimebasedNavigator? = nil)
   {
+    guard !isDisposed else { return }
     let rcc = MPRemoteCommandCenter.shared()
+    removeCommandTargets()
 
     func on(_ command: MPRemoteCommand, _ block: @escaping (FlutterTimebasedNavigator, MPRemoteCommandEvent) -> Void) {
-      command.addTarget { [weak self] event in
+      // Weak, so a target that outlives its session cannot keep the navigator alive.
+      let token = command.addTarget { [weak self, weak timebasedNavigator] event in
         guard let _ = self,
               let navigator = timebasedNavigator else {
           return .noActionableNowPlayingItem
@@ -189,6 +214,7 @@ public class NowPlayingInfoUpdater {
         block(navigator, event)
         return .success
       }
+      commandTargets.append((command, token))
     }
 
     @MainActor
@@ -260,14 +286,14 @@ public class NowPlayingInfoUpdater {
     }
 
     if (seekToEnabled) {
-      on(rcc.changePlaybackPositionCommand) { navigator, event in
+      on(rcc.changePlaybackPositionCommand) { [weak self] navigator, event in
         guard let event = event as? MPChangePlaybackPositionCommandEvent else {
           return
         }
         let position = event.positionTime
         Task { @MainActor in
           emit(.seekTo, position: position)
-          if self.timebase == .wholeBook,
+          if self?.timebase == .wholeBook,
              let audioNavigator = navigator as? FlutterAudioNavigator {
             await audioNavigator.seek(toPublicationOffset: position)
           } else {

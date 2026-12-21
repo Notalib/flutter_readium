@@ -38,15 +38,6 @@ sealed class PublicationError(
         cause: Error,
     ) : PublicationError(ReadiumExceptionType.FORMAT_NOT_SUPPORTED, cause.message, cause.cause)
 
-    /** The toolkit opened the publication but its content protection left it restricted. */
-    class Restricted(
-        cause: Error?,
-    ) : PublicationError(
-            ReadiumExceptionType.FORBIDDEN,
-            cause?.message ?: "The publication is restricted",
-            cause?.cause,
-        )
-
     /** A restriction an add-on explained through [FlutterReadiumRestrictions]. */
     class Custom(
         val custom: FlutterReadiumCustomError,
@@ -61,6 +52,11 @@ sealed class PublicationError(
     class Unexpected(
         cause: Error,
     ) : PublicationError(ReadiumExceptionType.UNKNOWN, cause.message, cause.cause)
+
+    /** DRM-protected publication that no ContentProtection could unlock. */
+    class Restricted(
+        cause: Error?,
+    ) : PublicationError(ReadiumExceptionType.FORBIDDEN, "Publication is restricted", cause)
 
     class Unavailable(
         message: String = "Resource unavailable",

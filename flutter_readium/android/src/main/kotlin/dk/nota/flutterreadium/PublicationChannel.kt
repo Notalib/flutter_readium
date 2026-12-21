@@ -4,6 +4,7 @@ package dk.nota.flutterreadium
 
 import dk.nota.flutterreadium.models.TextSearchResult
 import dk.nota.flutterreadium.navigators.AudioRecoveryPolicy
+import dk.nota.flutterreadium.navigators.ExternalTtsBridge
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.CoroutineScope
@@ -119,6 +120,11 @@ internal class PublicationMethodCallHandler : MethodChannel.MethodCallHandler {
                 return Try.success(null)
             }
 
+            // Playback on Android does not cut off the microphone, so there is nothing to configure.
+            "setAudioSessionConfig" -> {
+                return Try.success(null)
+            }
+
             "setCssInjections" -> {
                 @Suppress("UNCHECKED_CAST")
                 val items = arguments as? List<Map<String, Any?>> ?: emptyList()
@@ -168,6 +174,11 @@ internal class PublicationMethodCallHandler : MethodChannel.MethodCallHandler {
                 val ttsPrefs =
                     FlutterTtsPreferences.fromMap(args, ReadiumReader.ttsGetAvailableVoices())
                 return ttsEnable(ttsPrefs)
+            }
+
+            "ttsSetExternalEngine" -> {
+                ExternalTtsBridge.enabled = arguments as? Boolean ?: false
+                return Try.success(null)
             }
 
             "ttsSetPreferences" -> {
@@ -258,9 +269,7 @@ internal class PublicationMethodCallHandler : MethodChannel.MethodCallHandler {
                     )
                 }
 
-                ReadiumReader.goToLocator(locator)
-
-                return Try.success(true)
+                return Try.success(ReadiumReader.goToLocator(locator))
             }
 
             "audioEnable" -> {
@@ -523,6 +532,8 @@ internal class PublicationMethodCallHandler : MethodChannel.MethodCallHandler {
      * Get the list of available TTS voices on the device.
      */
     suspend fun ttsGetAvailableVoices(): List<String> {
+        if (ReadiumReader.isExternalTtsActive) return emptyList()
+
         // If no voices are available, return an empty list.
         val androidVoices = ReadiumReader.ttsGetAvailableVoices()
 

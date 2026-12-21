@@ -23,7 +23,7 @@ import {
 import { ReadiumPublication } from "../utils/ReadiumExtensions";
 import { AudioNavigator } from "@readium/navigator";
 
-const { AudioResourceLoadingWatchdog, makeAudioTotalProgressionFn, withTocHref } = __testing__;
+const { AudioResourceLoadingWatchdog, makeAudioTotalProgressionFn } = __testing__;
 
 describe("AudioResourceLoadingWatchdog", () => {
   it("reports once at the deadline when resource and position are frozen", () => {
@@ -345,62 +345,6 @@ describe("buildStatePayload", () => {
 });
 
 // ---------------------------------------------------------------------------
-// withTocHref
-// ---------------------------------------------------------------------------
-
-describe("withTocHref", () => {
-  function makeLocator(href: string, otherLocations?: Map<string, any>): Locator {
-    return new Locator({
-      href,
-      type: "audio/mpeg",
-      locations: new LocatorLocations({
-        fragments: ["t=0"],
-        progression: 0.25,
-        totalProgression: 0.1,
-        otherLocations,
-      }),
-    });
-  }
-
-  it("returns the locator unchanged when tocHref is undefined", () => {
-    const loc = makeLocator("chap1.mp3");
-    const result = withTocHref(loc, undefined);
-    expect(result).toBe(loc);
-  });
-
-  it("injects tocHref into otherLocations when not already present", () => {
-    const loc = makeLocator("chap1.mp3");
-    const result = withTocHref(loc, "chap1.xhtml#intro");
-    expect(result.locations.otherLocations?.get("tocHref")).toBe("chap1.xhtml#intro");
-  });
-
-  it("preserves existing otherLocations entries alongside the new tocHref", () => {
-    const existing = new Map<string, any>([["cssSelector", "#par1"]]);
-    const loc = makeLocator("chap1.mp3", existing);
-    const result = withTocHref(loc, "chap1.xhtml");
-    expect(result.locations.otherLocations?.get("cssSelector")).toBe("#par1");
-    expect(result.locations.otherLocations?.get("tocHref")).toBe("chap1.xhtml");
-  });
-
-  it("preserves href, type, progression, totalProgression, and fragments", () => {
-    const loc = makeLocator("chap1.mp3");
-    const result = withTocHref(loc, "chap1.xhtml");
-    expect(result.href).toBe("chap1.mp3");
-    expect(result.type).toBe("audio/mpeg");
-    expect(result.locations.progression).toBe(0.25);
-    expect(result.locations.totalProgression).toBe(0.1);
-    expect(result.locations.fragments).toContain("t=0");
-  });
-
-  it("does not mutate the original locator's otherLocations", () => {
-    const original = new Map<string, any>([["cssSelector", "#par1"]]);
-    const loc = makeLocator("chap1.mp3", original);
-    withTocHref(loc, "chap1.xhtml");
-    expect(original.has("tocHref")).toBe(false);
-  });
-});
-
-// ---------------------------------------------------------------------------
 // seekAudioAndResume
 // ---------------------------------------------------------------------------
 
@@ -513,6 +457,13 @@ describe("seekAudioAndResume", () => {
     const nav = recordingNav({ isPlaying: false, currentHref: "chap1.mp3", currentTime: 5 });
     await seekAudioAndResume(nav, loc(), false);
     expect(nav.calls).toEqual([]);
+  });
+
+  it("pauses when already at target, playing and not resuming, as a seek would", async () => {
+    // audioEnable passes false: playing audio must stop whether or not the target is where it is.
+    const nav = recordingNav({ isPlaying: true, currentHref: "chap1.mp3", currentTime: 5 });
+    await seekAudioAndResume(nav, loc(), false);
+    expect(nav.calls).toEqual(["pause"]);
   });
 
   it("still seeks when the target time differs beyond the epsilon", async () => {

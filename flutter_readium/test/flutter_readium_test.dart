@@ -84,6 +84,10 @@ class MockFlutterReadiumPlatform with MockPlatformInterfaceMixin implements Flut
   Future<Publication> openPublication(String pubUrl) async => _maybeThrow('openPublication', _pub('Opened'));
 
   @override
+  Future<Publication> openPublicationFromBytes(Uint8List bytes, String fileName) async =>
+      _maybeThrow('openPublicationFromBytes', _pub('OpenedFromBytes'));
+
+  @override
   Future<void> closePublication() async {}
 
   @override
@@ -135,6 +139,9 @@ class MockFlutterReadiumPlatform with MockPlatformInterfaceMixin implements Flut
   Future<void> ttsSetPreferences(TTSPreferences preferences) async {}
 
   @override
+  Future<void> ttsSetExternalEngine(ReaderTTSSynthesizer? synthesizer) async {}
+
+  @override
   Future<List<ReaderTTSVoice>> ttsGetAvailableVoices() async => [];
 
   @override
@@ -177,6 +184,13 @@ class MockFlutterReadiumPlatform with MockPlatformInterfaceMixin implements Flut
   @override
   Future<void> setAudioRecoveryPolicy(AudioRecoveryPolicy policy) async {
     lastAudioRecoveryPolicy = policy;
+  }
+
+  AudioSessionConfig? lastAudioSessionConfig;
+
+  @override
+  Future<void> setAudioSessionConfig(AudioSessionConfig config) async {
+    lastAudioSessionConfig = config;
   }
 
   @override
@@ -259,10 +273,25 @@ void main() {
     });
   });
 
+  group('setAudioSessionConfig', () {
+    test('delegates the config to the platform', () async {
+      const config = AudioSessionConfig(keepMicrophoneAvailable: true);
+      await reader.setAudioSessionConfig(config);
+      expect(platform.lastAudioSessionConfig, config);
+    });
+  });
+
   group('openPublication', () {
     test('returns a publication with the mock title', () async {
       final pub = await reader.openPublication('https://example.com/book.epub');
       expect(pub.metadata.title, 'Opened');
+    });
+  });
+
+  group('openPublicationFromBytes', () {
+    test('returns a publication with the mock title', () async {
+      final pub = await reader.openPublicationFromBytes(Uint8List(0), 'book.webpub');
+      expect(pub.metadata.title, 'OpenedFromBytes');
     });
   });
 

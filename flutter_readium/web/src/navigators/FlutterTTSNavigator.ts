@@ -5,7 +5,6 @@
  *  - Walk EPUB/WebPub text via PublicationContentIterator + HTMLResourceContentIterator.
  *  - Speak each TextElement via SpeechSynthesisUtterance.
  *  - Emit state payloads to window.updateTimebasedPlayerState (same contract as AudioNavigator).
- *  - Emit locator updates to window.updateTextLocator for position bookmarking.
  *  - Navigate the visual navigator to the current paragraph on each utterance start.
  *  - Apply utterance-level and word-level decorations via the onApplyDecorations callback
  *    when decoration styles are provided (set via setDecorationStyle on the Dart side).
@@ -36,13 +35,20 @@ import {
   serializeVoices,
   ttsPreferencesFromJson,
 } from "../preferences/FlutterTTSPreferences";
-import { flattenToc, enrichWithTocHref } from "./locatorEnrich";
+import { pickDefaultVoice, voicesLoaded } from "./defaultVoice";
+import { withQueryableCssSelector } from "./firstVisibleLocator";
+import {
+  enrichWithPosition,
+  enrichWithToc,
+  enrichWithTotalProgression,
+  flattenToc,
+  readingOrderPositions,
+} from "./locatorEnrich";
+import { segmentLocatorForCharIndex, wordLocatorForCharIndex } from "./ttsBoundary";
 import { ReadiumWebError, ReadiumWebErrorCode } from "../errors/ReadiumWebError";
 
 const log = createLogger("TTS");
 
-/** Minimum ms between onboundary state emissions (throttle). */
-const BOUNDARY_THROTTLE_MS = 100;
 // How long to wait for any event from an utterance (`onstart`/`onerror`) after
 // calling `speak()` before treating the engine as stalled. Measured start
 // latency is 1-500ms on healthy setups, for local and Google network voices
@@ -97,10 +103,6 @@ function emitState(state: string, locator: Locator | null) {
   window.updateTimebasedPlayerState?.(buildTTSStatePayload(state, locator));
 }
 
-function emitLocator(locator: Locator) {
-  window.updateTextLocator?.(JSON.stringify(normalizeLocatorJson(locator)));
-}
-
 // ---------------------------------------------------------------------------
 // Page-break helpers
 // ---------------------------------------------------------------------------
@@ -145,6 +147,16 @@ function isPageBreak(element: TextElement, ids: Set<string>): boolean {
   return !!selector && selector.startsWith("#") && ids.has(selector.slice(1));
 }
 
+/**
+ * False for no style, and for a non-spotlight style whose Dart `#AARRGGBB`
+ * tint is fully transparent. A transparent spotlight still dims the page.
+ */
+function isVisibleStyle(style: object | null): boolean {
+  if (!style) return false;
+  const { style: kind, tint } = style as { style?: string; tint?: string };
+  return kind === "spotlight" || !/^#00[0-9a-f]{6}$/i.test(tint ?? "");
+}
+
 function rewriteAsPageLabel(
   element: TextElement,
   formatter: ((label: string) => string) | null
@@ -156,6 +168,58 @@ function rewriteAsPageLabel(
     new TextSegment(seg.locator, i === 0 ? label : "", seg._attributes)
   );
   return new TextElement(element.locator, element.role, newSegments, element._attributes);
+}
+
+/**
+ * Sets each text element's `progression` to its index over the resource's element count, as
+ * kotlin-toolkit's HtmlResourceContentIterator does. Reads the parent's private index and list.
+ */
+export class ProgressionHTMLResourceContentIterator extends HTMLResourceContentIterator {
+  // Upstream reads `elements.at(index)`, which wraps index -1 to the resource's last element.
+  // Stop at the first one instead, so the publication iterator moves to the previous resource.
+  async hasPrevious(): Promise<boolean> {
+    const internals = this._internals();
+    if (internals.currentElement?.delta !== -1) {
+      const recipes = await internals.elements();
+      if ((internals.currentIndex ?? recipes.startIndex) - 1 < 0) return false;
+    }
+    return super.hasPrevious();
+  }
+
+  next(): ContentElement {
+    return this._withProgression(super.next());
+  }
+
+  previous(): ContentElement {
+    return this._withProgression(super.previous());
+  }
+
+  private _internals() {
+    return this as unknown as {
+      currentIndex: number | null;
+      currentElement: { delta: number } | null;
+      parsedElementRecipes: { elements: unknown[] } | null;
+      elements(): Promise<{ elements: unknown[]; startIndex: number }>;
+    };
+  }
+
+  private _withProgression(element: ContentElement): ContentElement {
+    const internals = this._internals();
+    const index = internals.currentIndex;
+    const count = internals.parsedElementRecipes?.elements.length ?? 0;
+    if (!(element instanceof TextElement) || index == null || count === 0) return element;
+    const progression = index / count;
+    // Segments get the element's value so word-boundary states don't jump back.
+    const segments = element.segments.map(
+      (seg) => new TextSegment(seg.locator.copyWithLocations({ progression }), seg.text, seg._attributes)
+    );
+    return new TextElement(
+      element.locator.copyWithLocations({ progression }),
+      element.role,
+      segments,
+      element._attributes
+    );
+  }
 }
 
 export class FlutterTTSNavigator {
@@ -172,7 +236,6 @@ export class FlutterTTSNavigator {
 
   private _iterator: PublicationContentIterator | null = null;
   private _currentElement: TextElement | null = null;
-  private _lastBoundaryEmitTime = 0;
   private _destroyed = false;
 
   /**
@@ -183,6 +246,10 @@ export class FlutterTTSNavigator {
   private _generation = 0;
   private _watchdog: ReturnType<typeof setTimeout> | null = null;
   private _recoveryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** pause() was called and neither resume(), play() nor stop() came since. */
+  private _paused = false;
+  /** play() was paused before its first utterance; resume() speaks it. */
+  private _startDeferred = false;
 
   /** voice selected via setVoice() — overrides prefs.voice */
   private _selectedVoice: SpeechSynthesisVoice | null = null;
@@ -196,6 +263,8 @@ export class FlutterTTSNavigator {
    * behavior already present for visual navigation and audiobook playback.
    */
   private readonly _flatToc: Link[];
+  /** Publication positions, for `position` and `totalProgression` on Dart-facing locators. */
+  private readonly _positions: Locator[];
 
   /** Decoration style for the active utterance span (null = no utterance decoration). */
   private _utteranceStyle: object | null;
@@ -215,6 +284,12 @@ export class FlutterTTSNavigator {
   /** Localized "Page {label}" formatter for `pageBreakBehavior: "prefixLabel"`. */
   private readonly _pageLabel: ((label: string) => string) | null;
 
+  /**
+   * Where `play()` without a locator starts before anything has been spoken.
+   * Called at that `play()`, so it can return the reader's position then.
+   */
+  private readonly _initialLocator: (() => Locator | undefined) | undefined;
+
   constructor(
     nav: AnyNavigator,
     publication: ReadiumPublication,
@@ -222,8 +297,11 @@ export class FlutterTTSNavigator {
     syncEnabled: boolean = true,
     utteranceStyle: object | null = null,
     rangeStyle: object | null = null,
-    onApplyDecorations: ((group: string, decorationsJson: string) => void) | null = null
+    onApplyDecorations: ((group: string, decorationsJson: string) => void) | null = null,
+    initialLocator?: () => Locator | undefined,
+    positions: Locator[] = []
   ) {
+    this._initialLocator = initialLocator;
     this._nav = nav;
     this._publication = publication;
     this._prefs = prefs;
@@ -232,6 +310,11 @@ export class FlutterTTSNavigator {
     this._rangeStyle = rangeStyle;
     this._onApplyDecorations = onApplyDecorations;
     this._flatToc = flattenToc(publication.manifest.toc?.items ?? []);
+    // The WebPub navigator has no positions list; its locators count reading-order items.
+    this._positions =
+      positions.length > 0
+        ? positions
+        : readingOrderPositions(publication.manifest.readingOrder?.items ?? [], "text/html");
     this._pageBreakIds = pageBreakIdsFromManifest(publication.manifest);
     this._pageLabel = makePageLabelFormatter(publication.manifest);
     // Hard-reset Chrome's speechSynthesis on construction. Leftover state from
@@ -275,41 +358,60 @@ export class FlutterTTSNavigator {
     if (this._currentElement) {
       this._applyDecoration("tts_utterance", this._currentElement.locator, this._utteranceStyle);
     }
+    // A switched-off style must also remove what is already shown. A new range
+    // style takes effect at the next word.
+    if (!utteranceStyle) this._onApplyDecorations?.("tts_utterance", "[]");
+    if (!rangeStyle) this._onApplyDecorations?.("tts_range", "[]");
   }
 
   // ---------------------------------------------------------------------------
   // Public API — mirrors the Dart TTS API contract
   // ---------------------------------------------------------------------------
 
+  /**
+   * Starts reading at `fromLocator`. Without one it resumes at the current
+   * utterance, or the initial locator if nothing has been spoken yet, like
+   * iOS. It never falls back to the start of the publication.
+   */
   async play(fromLocator?: Locator): Promise<void> {
     if (this._destroyed) return;
     this._invalidateCurrentUtterance();
     this._lastDeferredSyncLocator = null;
-    log.info("play", fromLocator ? "(from locator)" : "", {
+    this._paused = false;
+    this._startDeferred = false;
+    const startLocator = fromLocator ?? this._currentElement?.locator ?? this._initialLocator?.();
+    log.info("play", fromLocator ? "(from locator)" : startLocator ? "(resume)" : "", {
       speaking: speechSynthesis.speaking,
       pending: speechSynthesis.pending,
       paused: speechSynthesis.paused,
       voices: speechSynthesis.getVoices().length,
     });
     this._clearDecorations();
+    // Stop earlier speech before priming, never after: Chrome reports the
+    // prime as pending, and cancelling it on a cold engine stalls the next
+    // speak() until the watchdog recovers it.
+    const wasActive = speechSynthesis.speaking || speechSynthesis.pending;
+    if (wasActive) {
+      speechSynthesis.cancel();
+    }
+    // A paused engine stays paused through cancel(), so new utterances would
+    // queue silently. Chrome reports `paused: false` even then, so resume
+    // unconditionally; it does nothing on an engine that is not paused. It is
+    // repeated once the engine has settled, below: in Chrome, either call alone
+    // still leaves the next utterance silent.
+    speechSynthesis.resume();
     // Prime the engine synchronously inside the user-gesture frame.
     // Chromium silently swallows the first async speak() if the gesture has
     // already expired by the time we call it (after awaiting hasNext()).
     // A zero-length utterance consumes the gesture and wakes the engine.
     log.debug("Priming speechSynthesis engine");
     speechSynthesis.speak(new SpeechSynthesisUtterance(""));
-    // Only cancel if there's something queued — cancel() on an idle engine
-    // can leave Chromium in a stalled state.
-    const wasActive = speechSynthesis.speaking || speechSynthesis.pending;
-    if (wasActive) {
-      speechSynthesis.cancel();
-    }
     this._iterator = new PublicationContentIterator(
       this._publication,
-      fromLocator,
+      startLocator,
       [
         (resource, locator) =>
-          new HTMLResourceContentIterator(resource, locator),
+          new ProgressionHTMLResourceContentIterator(resource, withQueryableCssSelector(locator)),
       ]
     );
     // Give Chromium's TTS state machine a tick to settle after cancel().
@@ -317,10 +419,21 @@ export class FlutterTTSNavigator {
     // dispatch utterance.onstart — the classic wedge that strikes when play()
     // is invoked twice in quick succession (e.g. ttsEnable followed by an
     // immediate play(locator) from the Dart side).
+    const generation = this._generation;
     if (wasActive) {
       await new Promise<void>((resolve) => setTimeout(resolve, 50));
-      if (this._destroyed) return;
     }
+    // The default voice is picked from this list, and Chrome fills it only
+    // after `voiceschanged`. A chosen voice needs no list, which spares
+    // browsers without voices the wait's timeout.
+    if (!(this._selectedVoice ?? this._prefs.voice)) await voicesLoaded();
+    // A later play() or stop() owns the engine now.
+    if (this._destroyed || generation !== this._generation) return;
+    if (this._paused) {
+      this._startDeferred = true;
+      return;
+    }
+    speechSynthesis.resume();
     log.debug("Initialized - Speaking first element");
     await this._speakNext();
   }
@@ -328,27 +441,35 @@ export class FlutterTTSNavigator {
   pause(): void {
     if (this._destroyed) return;
     log.debug("pause");
+    this._paused = true;
     speechSynthesis.pause();
-    emitState("paused", this._currentElement?.locator ?? null);
+    this._emitState("paused", this._currentElement?.locator ?? null);
   }
 
   resume(): void {
     if (this._destroyed) return;
     log.debug("resume");
+    this._paused = false;
     speechSynthesis.resume();
-    emitState("playing", this._currentElement?.locator ?? null);
+    this._emitState("playing", this._currentElement?.locator ?? null);
+    if (this._startDeferred) {
+      this._startDeferred = false;
+      void this._speakNext();
+    }
   }
 
   stop(): void {
     if (this._destroyed) return;
     log.info("stop");
     this._invalidateCurrentUtterance();
+    this._paused = false;
+    this._startDeferred = false;
     this._lastDeferredSyncLocator = null;
     speechSynthesis.cancel();
     this._iterator = null;
     this._currentElement = null;
     this._clearDecorations();
-    emitState("none", null);
+    this._emitState("none", null);
   }
 
   async next(): Promise<void> {
@@ -402,7 +523,13 @@ export class FlutterTTSNavigator {
     speechSynthesis.cancel();
     this._iterator = null;
     this._currentElement = null;
-    this._clearDecorations();
+    // Teardown must never throw: the caller is usually closing or reopening the
+    // publication, and the frames these highlights live in may already be gone.
+    try {
+      this._clearDecorations();
+    } catch (error) {
+      log.debug("destroy: clearing decorations failed:", error);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -425,7 +552,7 @@ export class FlutterTTSNavigator {
     log.debug("_speakNext: hasNext =", hasNext);
     if (!hasNext) {
       log.info("TTS reached end of publication");
-      emitState("ended", this._currentElement?.locator ?? null);
+      this._emitState("ended", this._currentElement?.locator ?? null);
       return;
     }
 
@@ -476,6 +603,22 @@ export class FlutterTTSNavigator {
     this._speakElement(finalElement);
   }
 
+  private _emitState(state: string, locator: Locator | null): void {
+    emitState(state, locator ? this._forDart(locator) : null);
+  }
+
+  /**
+   * Adds what iOS and Android TTS locators carry and upstream's content iterator leaves out:
+   * the ToC chapter (`tocHref` and `title`) and `position` to track the reading position.
+   */
+  private _forDart(locator: Locator): Locator {
+    const withPosition = enrichWithPosition(
+      enrichWithToc(locator, this._flatToc),
+      this._positions
+    );
+    return enrichWithTotalProgression(withPosition, this._positions);
+  }
+
   /** Shared by `_speakNext`/`_speakPrevious`. Returns `null` to skip the element. */
   private _applyPageBreakBehavior(element: TextElement): TextElement | null {
     if (!isPageBreak(element, this._pageBreakIds)) return element;
@@ -513,11 +656,18 @@ export class FlutterTTSNavigator {
       : (this._selectedVoice ?? this._prefs.voice);
     if (voice) {
       utterance.voice = voice;
-    } else if (this._prefs.lang) {
-      utterance.lang = this._prefs.lang;
+    } else {
+      // Without a language the browser reads the text with its default voice,
+      // whatever language that voice speaks.
+      const utteranceLang = this._prefs.lang ?? lang;
+      if (utteranceLang) {
+        utterance.lang = utteranceLang;
+        const fallback = pickDefaultVoice(speechSynthesis.getVoices(), utteranceLang);
+        if (fallback) utterance.voice = fallback;
+      }
     }
     log.debug("_speakElement: utterance config", {
-      voice: voice?.name ?? "(default)",
+      voice: utterance.voice?.name ?? "(default)",
       lang: utterance.lang || "(none)",
       rate: utterance.rate,
       pitch: utterance.pitch,
@@ -533,6 +683,47 @@ export class FlutterTTSNavigator {
     const isCurrent = () => !this._destroyed && this._generation === gen;
     let started = false;
     let recovered = false;
+    let wordBoundarySeen = false;
+    const isPageLabel =
+      this._prefs.pageBreakBehavior === "prefixLabel" && isPageBreak(element, this._pageBreakIds);
+
+    // Shared by the watchdog and the no-start onend: retry once, then fail.
+    const recoverOrFail = (reason: string, extra: Record<string, unknown> = {}) => {
+      // Logged in full because the trigger is rare and not reproducible on
+      // healthy hardware — these fields are the only evidence we get.
+      const diagnostics = {
+        voice: utterance.voice?.name ?? "(default)",
+        localService: utterance.voice?.localService ?? null,
+        speaking: speechSynthesis.speaking,
+        pending: speechSynthesis.pending,
+        paused: speechSynthesis.paused,
+        ...extra,
+      };
+      if (recovered) {
+        log.warn(`${reason} persisted after recovery`, diagnostics);
+        this._resetToIdle();
+        this._emitState("failure", element.locator);
+        return;
+      }
+      recovered = true;
+      log.warn(`${reason} — attempting recovery`, diagnostics);
+      try { speechSynthesis.cancel(); } catch { /* ignore */ }
+      this._recoveryTimer = setTimeout(() => {
+        this._recoveryTimer = null;
+        if (started || !isCurrent()) return;
+        try {
+          // Prime, then re-speak. Re-using the utterance is supported —
+          // its event handlers fire for each speak() cycle.
+          speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+          speechSynthesis.speak(utterance);
+          armWatchdog();
+        } catch (e) {
+          log.warn("speechSynthesis recovery failed:", e);
+          this._resetToIdle();
+          this._emitState("failure", element.locator);
+        }
+      }, STALL_RECOVERY_DELAY_MS);
+    };
 
     const armWatchdog = () => {
       this._clearPendingTimers();
@@ -544,40 +735,7 @@ export class FlutterTTSNavigator {
           armWatchdog();
           return;
         }
-        // Logged in full because the trigger is rare and not reproducible on
-        // healthy hardware — these fields are the only evidence we get.
-        const diagnostics = {
-          voice: utterance.voice?.name ?? "(default)",
-          localService: utterance.voice?.localService ?? null,
-          speaking: speechSynthesis.speaking,
-          pending: speechSynthesis.pending,
-          paused: speechSynthesis.paused,
-          waitedMs: STALL_WATCHDOG_MS,
-        };
-        if (recovered) {
-          log.warn("speechSynthesis stall persisted after recovery", diagnostics);
-          this._resetToIdle();
-          emitState("failure", element.locator);
-          return;
-        }
-        recovered = true;
-        log.warn("speechSynthesis stall detected — attempting recovery", diagnostics);
-        try { speechSynthesis.cancel(); } catch { /* ignore */ }
-        this._recoveryTimer = setTimeout(() => {
-          this._recoveryTimer = null;
-          if (started || !isCurrent()) return;
-          try {
-            // Prime, then re-speak. Re-using the utterance is supported —
-            // its event handlers fire for each speak() cycle.
-            speechSynthesis.speak(new SpeechSynthesisUtterance(""));
-            speechSynthesis.speak(utterance);
-            armWatchdog();
-          } catch (e) {
-            log.warn("speechSynthesis recovery failed:", e);
-            this._resetToIdle();
-            emitState("failure", element.locator);
-          }
-        }, STALL_RECOVERY_DELAY_MS);
+        recoverOrFail("speechSynthesis stall", { waitedMs: STALL_WATCHDOG_MS });
       }, STALL_WATCHDOG_MS);
     };
 
@@ -586,12 +744,9 @@ export class FlutterTTSNavigator {
       started = true;
       this._clearPendingTimers();
       if (!isCurrent()) return;
-      // Enrich with tocHref so chapter-aware Dart consumers (next/previous chapter,
-      // current-chapter display) work during TTS playback. Decoration calls keep the
-      // raw locator — they're href/cssSelector-based and don't need tocHref.
-      const enrichedLocator = enrichWithTocHref(element.locator, this._flatToc);
-      emitState("playing", enrichedLocator);
-      emitLocator(enrichedLocator);
+      // Like native TTS, report progress in player states only. Text locators come from the
+      // visual navigator. Decoration calls keep the raw locator: they're href/cssSelector-based.
+      this._emitState("playing", element.locator);
       // Apply utterance-level decoration; always clear any stale range from the previous utterance.
       this._applyDecoration("tts_utterance", element.locator, this._utteranceStyle);
       this._onApplyDecorations?.("tts_range", "[]");
@@ -611,7 +766,15 @@ export class FlutterTTSNavigator {
     };
 
     utterance.onend = () => {
-      log.debug("utterance.onend");
+      log.debug("utterance.onend", { started });
+      // A stuck engine ends every utterance at once without starting it.
+      // Advancing on that would race through the rest of the publication.
+      if (!started && isCurrent()) {
+        // The recovery cancel() may end the original attempt; the re-speak is still pending.
+        if (this._recoveryTimer !== null) return;
+        recoverOrFail("utterance ended without starting");
+        return;
+      }
       this._clearPendingTimers();
       if (!isCurrent()) return;
       this._speakNext();
@@ -629,7 +792,7 @@ export class FlutterTTSNavigator {
       }
       log.warn("utterance.onerror", ev.error);
       this._resetToIdle();
-      emitState("failure", element.locator);
+      this._emitState("failure", element.locator);
     };
 
     // onboundary: emit sub-utterance locators for word/sentence granularity.
@@ -637,26 +800,29 @@ export class FlutterTTSNavigator {
     utterance.onboundary = (ev) => {
       if (!isCurrent()) return;
       if (ev.name !== "word" && ev.name !== "sentence") return;
+      // A spoken page label ("Page 12") is not in the document, so its words
+      // cannot be found there; it falls back to the segment like a sentence.
+      const isWord = ev.name === "word" && !isPageLabel;
+      // Once the engine reports words, a sentence boundary would only replace
+      // the word highlight with a whole segment until the next word.
+      if (!isWord && wordBoundarySeen) return;
 
-      const now = Date.now();
-      if (now - this._lastBoundaryEmitTime < BOUNDARY_THROTTLE_MS) return;
-      this._lastBoundaryEmitTime = now;
+      // Not throttled: at fast rates words arrive under 100 ms apart, and a
+      // dropped word leaves the highlight on the previous one.
+      const boundaryLocator = isWord
+        ? wordLocatorForCharIndex(element, ev.charIndex, ev.charLength ?? 0)
+        : segmentLocatorForCharIndex(element, ev.charIndex);
+      if (!boundaryLocator) return;
+      if (isWord) wordBoundarySeen = true;
 
-      const segmentLocator = this._locatorForCharIndex(
-        element,
-        ev.charIndex,
-        ev.charLength ?? 0
-      );
-      if (segmentLocator) {
-        emitState("playing", enrichWithTocHref(segmentLocator, this._flatToc));
-        // NOTE: Do NOT call updateTextLocator here — sub-segment locators are
-        // not stable enough for bookmark/position-save purposes.
-        // Skip the range decoration when the segment spans exactly the same
-        // text as the utterance — otherwise the range highlight stacks on top
-        // of the utterance highlight, double-decorating the whole paragraph.
-        if (!this._locatorHighlightsSameText(segmentLocator, element.locator)) {
-          this._applyDecoration("tts_range", segmentLocator, this._rangeStyle);
-        }
+      this._emitState("playing", boundaryLocator);
+      // Skip the range decoration when the boundary spans exactly the same
+      // text as the utterance, so it does not stack on the utterance
+      // highlight. A one-word utterance still needs its word decorated when
+      // the utterance itself is not visibly decorated.
+      const sameAsUtterance = this._locatorHighlightsSameText(boundaryLocator, element.locator);
+      if (!sameAsUtterance || (ev.name === "word" && !isVisibleStyle(this._utteranceStyle))) {
+        this._applyDecoration("tts_range", boundaryLocator, this._rangeStyle);
       }
     };
 
@@ -671,35 +837,8 @@ export class FlutterTTSNavigator {
   }
 
   /**
-   * Walks the element's TextSegments to find the one that contains the
-   * character at `charIndex` (accumulated over the full text).
-   */
-  private _locatorForCharIndex(
-    element: TextElement,
-    charIndex: number,
-    charLength: number
-  ): Locator | null {
-    if (!element.segments.length) return element.locator;
-
-    let accumulated = 0;
-    for (const seg of element.segments) {
-      const start = accumulated;
-      const end = accumulated + seg.text.length;
-      if (charIndex >= start && charIndex < end) {
-        return seg.locator;
-      }
-      // Include a space that speechSynthesis inserts between segments.
-      accumulated = end + 1;
-    }
-
-    // charIndex is past the last segment — return the last segment locator.
-    const last = element.segments[element.segments.length - 1];
-    return last?.locator ?? element.locator;
-  }
-
-  /**
    * True when both locators highlight the same text — i.e. the boundary
-   * segment spans exactly the utterance. Comparing `text.highlight` is enough:
+   * locator spans exactly the utterance. Comparing `text.highlight` is enough:
    * if the spoken text matches, the range decoration would just stack on the
    * utterance decoration over the same span.
    */

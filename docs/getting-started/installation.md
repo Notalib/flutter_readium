@@ -6,7 +6,7 @@
 |-------------|---------|
 | Flutter SDK | ≥ 3.44.8 |
 | Dart SDK | ≥ 3.8.0 |
-| Android minSdk | 24 |
+| Android minSdk | 25 |
 | Android compileSdk | ≥ 37 |
 | Android Gradle Plugin (AGP) | ≥ 9.1.1 |
 | Gradle | ≥ 9.3.1 (for AGP 9.1.x) |
@@ -28,7 +28,7 @@ In `android/app/build.gradle.kts`:
 ```kotlin
 android {
   defaultConfig {
-    minSdk = 24
+    minSdk = 25
   }
 }
 ```
@@ -183,7 +183,7 @@ Run once from your app root after installing the package:
 dart run flutter_readium:copy_js_file <dest_dir>
 ```
 
-This copies `readiumReader.js` into your chosen `dest_dir`. We recommend using the `web/` directory.
+This copies `readiumReader.js` — and `readiumZipServiceWorker.js`, needed to open zipped publications (see below) — into your chosen `dest_dir`. We recommend using the `web/` directory.
 
 ### Add script tags to index.html
 
@@ -195,6 +195,26 @@ This copies `readiumReader.js` into your chosen `dest_dir`. We recommend using t
   <script src="readiumReader.js" defer></script>
 </head>
 ```
+
+### Zipped publications (optional)
+
+To open `.webpub`/`.audiobook`/`.divina`/`.cbz` archives picked as local files (`openPublicationFromBytes`), the plugin registers `readiumZipServiceWorker.js` as a service worker that unpacks the archive and serves its contents over HTTP. It must be served from the app's base directory (where `index.html` lives) on a secure origin (HTTPS or localhost) — a service worker cannot control pages above its own directory, so if you copied the bundles to a custom directory, this file must also be reachable from the base. Apps that never open picked archives can ignore all of this.
+
+**Flutter's bootstrap.** By default `flutter build web` makes Flutter's loader register its own, deprecated `flutter_service_worker.js` whenever any service worker is already registered. That removes the plugin's worker on the next page load and reloads the page. Apps that use this feature must load Flutter without its service worker: `_flutter.loader.load()` must not be given `serviceWorkerSettings`. If the app has no `web/flutter_bootstrap.js` yet, this is the minimal one:
+
+```js
+{{flutter_js}}
+{{flutter_build_config}}
+_flutter.loader.load();
+```
+
+An app that ships a service worker of its own gets an `unavailable` error instead of having it replaced — such apps must either serve the plugin's handler from their own worker or skip this feature.
+
+**Lifetime.** The archive is unpacked into Cache Storage and deleted when the publication is closed or another one is opened; its virtual URL cannot be reopened after that, so call `openPublicationFromBytes` again. If the tab is closed while a book is open, the copy is removed the next time a zipped publication is opened, once it is 7 days old. That clean-up goes by age alone, so a book left open in one tab for longer than 7 days stops loading when another tab opens a zipped publication.
+
+**Size.** The whole archive is held in memory while it is unpacked, so archives of several hundred MB can fail on memory-constrained devices. Serve those from a URL instead.
+
+Archive content is served on your origin, so HTML or SVG entries in an opened archive can run scripts there like any served web publication — only open archives from sources the user trusts.
 
 ## Verification
 

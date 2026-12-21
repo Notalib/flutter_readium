@@ -3,9 +3,8 @@ import {
   ContextMenuEvent,
   FrameClickEvent,
 } from "@readium/navigator-html-injectables";
-import { KeyboardPeripheralEventData } from "@readium/navigator";
+import { KeyboardPeripheralEventData, VisualNavigatorViewport } from "@readium/navigator";
 import {
-  WebPubFrameManager,
   WebPubNavigator,
   WebPubNavigatorConfiguration,
   WebPubNavigatorListeners,
@@ -17,10 +16,10 @@ import {
   initializeWebPubPreferencesFromString,
 } from "../preferences/FlutterWebPubPreferences";
 import { ReadiumPublication } from "../utils/ReadiumExtensions";
-import { injectDecorationOverrides } from "../decorations/decorationFrameUtils";
+import { injectDecorationOverrides, navIframeWindows } from "../decorations/decorationFrameUtils";
 import { createLogger } from "../utils/ReadiumPluginLogger";
 import { FontFamilyDeclaration, injectFontFacesIntoWindow } from "../fonts/FontFamilyDeclarations";
-import { enrichWithTotalProgression } from "./locatorEnrich";
+import { enrichWithTotalProgression, enrichWithProgressionEnd, readingOrderPositions } from "./locatorEnrich";
 import {
   scrollVisibleIframes,
   handleExternalLocator,
@@ -52,7 +51,7 @@ export class FlutterWebPubNavigator {
 
     // The WebPub navigator derives `position` from the resource index in the
     // reading order. Mirror that for `totalProgression`.
-    const totalPositions = publication.readingOrder.items.length;
+    const positions = readingOrderPositions(publication.readingOrder.items, "text/html");
 
     // Trailing-edge debounce — mirrors the same pattern in FlutterEpubNavigator.
     // WebPubNavigator is scroll-only, so positionChanged fires at rAF rate
@@ -82,8 +81,7 @@ export class FlutterWebPubNavigator {
           scrollVisibleIframes(direction);
         }
       },
-      menu: (_show) => {},
-      goProgression: (_shiftKey) => {
+      goProgression: () => {
         nav.goForward(true, () => {});
       },
     });
@@ -91,18 +89,18 @@ export class FlutterWebPubNavigator {
     const listeners: WebPubNavigatorListeners = {
       scroll: function (_amount: number): void { },
       frameLoaded: function (_wnd: Window): void {
-        nav._cframes.forEach((frameManager: WebPubFrameManager | undefined) => {
-          if (frameManager) {
-            p.observe(frameManager.window);
-            injectDecorationOverrides(frameManager.window);
-            injectFontFacesIntoWindow(frameManager.window, fontFamilyDeclarations);
-          }
-        });
+        for (const frameWindow of navIframeWindows(nav)) {
+          p.observe(frameWindow);
+          injectDecorationOverrides(frameWindow);
+          injectFontFacesIntoWindow(frameWindow, fontFamilyDeclarations);
+        }
         p.observe(window);
       },
       positionChanged: (_locator: Locator): void => {
         selectionHooks?.onViewChanged();
-        emitTextLocatorDebounced(enrichWithTotalProgression(_locator, totalPositions));
+        emitTextLocatorDebounced(
+          enrichWithProgressionEnd(enrichWithTotalProgression(_locator, positions), nav.viewport)
+        );
       },
       tap: function (_e: FrameClickEvent): boolean {
         log.debug("tap event");
@@ -126,6 +124,7 @@ export class FlutterWebPubNavigator {
         const locator = buildSelectionLocator(nav.currentLocator, selection, frame?.window);
         selectionHooks?.onTextSelected(selection, locator, frame);
       },
+      viewportChanged: function (_viewport: VisualNavigatorViewport): void { },
       timelineItemChanged: function (item: TimelineItem | undefined): void {
         log.debug("timelineItemChanged", item);
       }
@@ -144,11 +143,11 @@ export class FlutterWebPubNavigator {
       log.info("WebPubNavigator loaded");
     } catch (error) {
       log.error("Failed to load WebPubNavigator:", error);
+      p.destroy();
       throw error;
     }
 
+    p.attachTo(nav);
     setNav(nav);
-
-    p.observe(window);
   }
 }
