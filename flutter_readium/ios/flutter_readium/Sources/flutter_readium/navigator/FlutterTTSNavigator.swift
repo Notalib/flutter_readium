@@ -19,7 +19,6 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
   internal var subscriptions: Set<AnyCancellable> = []
   internal var progressionLookup: [AnyURL: [Locator]] = [:]
   private var resumeAfterInterruption = false
-  private var remoteCommandsSetUp = false
 
   public var publication: Publication {
     get {
@@ -70,6 +69,8 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
         defaultLanguage: preferences.overrideLanguage,
         voiceIdentifier: preferences.voiceIdentifier,
       ),
+      audioSessionConfig: AudioSessionConfig.current,
+      audioSession: AudioSessionConfig.manager(for: AudioSessionConfig.current),
       // The synthesizer keeps this closure, so capturing self would leak the navigator.
       engineFactory: { engine }
     )!
@@ -150,22 +151,24 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
 
   public func dispose() -> Void {
     self.subscriptions.forEach { $0.cancel() }
-    if (self.synthesizer != nil) {
-      self.synthesizer?.stop()
-      self.synthesizer?.delegate = nil
+    if let synthesizer {
+      // stop() dispatches a state callback that reads the delegate asynchronously.
+      synthesizer.delegate = nil
       (self.engine as? AVTTSEngine)?.delegate = nil
+      synthesizer.stop()
+      // Readium ends the audio session user when the synthesizer is released.
+      self.synthesizer = nil
+      self.engine = nil
       self.listener?.timebasedNavigator(self, didChangeState: .init(state: .none))
     }
     self.listener = nil
-    nowPlayingUpdater.clearNowPlaying()
+    nowPlayingUpdater.dispose()
   }
 
   public func play(fromLocator: Locator?) async -> Void {
     self.synthesizer?.start(from: fromLocator ?? initialLocator)
     nowPlayingUpdater.setupNowPlayingInfo()
-    // Once only: it adds remote-command targets without removing old ones.
-    guard !remoteCommandsSetUp else { return }
-    remoteCommandsSetUp = true
+    // Every play: setting them up again replaces the earlier targets.
     nowPlayingUpdater.setupCommandCenterControls(
       preferredIntervals: [],
       skipTrackEnabled: true,

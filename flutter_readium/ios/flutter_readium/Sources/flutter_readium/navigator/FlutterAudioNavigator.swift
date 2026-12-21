@@ -87,12 +87,14 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
       config: AudioNavigator.Configuration(
         preferences: AudioPreferences(fromFlutterPrefs: _preferences, volume: Self.outputVolume),
         playbackRefreshInterval: _preferences.updateIntervalSecs,
+        audioSession: _audioSessionConfig,
       ),
       // Keeps the AVAudioSession active through automatic pauses in the background; see
       // the class doc.
-      audioSession: BackgroundPlaybackAudioSession(isPlaybackIntended: { [weak self] in
-        self?._playbackIntent ?? false
-      })
+      audioSession: BackgroundPlaybackAudioSession(
+        delegate: AudioSessionConfig.manager(for: _audioSessionConfig),
+        isPlaybackIntended: { [weak self] in self?._playbackIntent ?? false }
+      )
     )
     waitOnStall(in: navigator)
     navigator.delegate = self
@@ -135,7 +137,7 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
     }
     self.listener = nil
     self.subscriptions.forEach { $0.cancel() }
-    _nowPlayingUpdater.clearNowPlaying()
+    _nowPlayingUpdater.dispose()
   }
 
   public func play(fromLocator: Locator?) async -> Void {
@@ -159,7 +161,7 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
     setUpNowPlaying()
   }
 
-  /// Once only: setupCommandCenterControls adds remote-command targets without removing old ones.
+  /// Once only: setting up the now-playing info again resets the chapter title it shows.
   private func setUpNowPlaying() {
     guard !_nowPlayingSetUp else { return }
     _nowPlayingSetUp = true
@@ -605,6 +607,8 @@ public class FlutterAudioNavigator: FlutterTimebasedNavigator, AudioNavigatorDel
   /// change via `setAudioRecoveryPolicy` only takes effect for the
   /// next-opened publication.
   internal let _recoveryPolicy = AudioRecoveryPolicy.current
+  /// Captured like `_recoveryPolicy`, so a recovery rebuild applies the same session.
+  private let _audioSessionConfig = AudioSessionConfig.current
   /// Terminal-failure latch. Must be an explicit flag: inferring it from
   /// `_lastTimebasedPlayerState` is unreliable, as rebuilt navigators emit
   /// paused/loading states that would overwrite a `.failure` there.

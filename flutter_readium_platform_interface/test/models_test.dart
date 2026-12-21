@@ -987,6 +987,15 @@ void main() {
   });
 
   // ---------------------------------------------------------------------------
+  // AudioSessionConfig
+  // ---------------------------------------------------------------------------
+  group('AudioSessionConfig', () {
+    test('leaves the microphone unavailable by default', () {
+      expect(const AudioSessionConfig().toJson(), {'keepMicrophoneAvailable': false});
+    });
+  });
+
+  // ---------------------------------------------------------------------------
   // ReaderTTSVoice copyWith
   // ---------------------------------------------------------------------------
   group('ReaderTTSVoice', () {

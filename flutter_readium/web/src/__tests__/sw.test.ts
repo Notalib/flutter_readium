@@ -37,12 +37,16 @@ async function fetchVirtual(
 ): Promise<Response> {
   const url = `https://app.example${path}`;
   const headers: Record<string, string> = {};
-  if (init?.fetchDest) headers["sec-fetch-dest"] = init.fetchDest;
   if (init?.range) headers["Range"] = init.range;
-  // Sec-Fetch-* names are forbidden request headers, so the Request constructor
-  // would drop them; the worker only reads url/method/headers, so a shim works.
+  // Request.destination is read-only and the constructor always leaves it empty;
+  // the worker only reads url/method/headers/destination, so a shim works.
   const request = init?.fetchDest
-    ? ({ url, method: init.method ?? "GET", headers: new Headers(headers) } as unknown as Request)
+    ? ({
+        url,
+        method: init.method ?? "GET",
+        headers: new Headers(headers),
+        destination: init.fetchDest,
+      } as unknown as Request)
     : new Request(url, { method: init?.method, headers });
   const respondWith: Promise<Response>[] = [];
   listeners.get("fetch")!({

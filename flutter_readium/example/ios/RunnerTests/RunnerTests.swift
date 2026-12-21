@@ -1,4 +1,5 @@
 import AVFoundation
+import Flutter
 import XCTest
 import ReadiumNavigator
 import ReadiumShared
@@ -224,6 +225,116 @@ final class AudioRecoveryPolicyTests: XCTestCase {
   func testLoadingTimeoutRecoveryParsesAndInvalidValueDefaultsTrue() {
     XCTAssertFalse(AudioRecoveryPolicy.fromMap(["recoverOnResourceLoadingTimeout": false]).recoverOnResourceLoadingTimeout)
     XCTAssertTrue(AudioRecoveryPolicy.fromMap(["recoverOnResourceLoadingTimeout": "false"]).recoverOnResourceLoadingTimeout)
+  }
+}
+
+final class AudioSessionConfigTests: XCTestCase {
+  @MainActor
+  func testEnablingMicrophoneWaitsBeforeCompleting() async {
+    let original = AudioSessionConfig.current
+    defer { AudioSessionConfig.current = original }
+    AudioSessionConfig.current = AudioSessionConfig.readiumDefault
+    let plugin = FlutterReadiumPlugin()
+    let completed = expectation(description: "configuration completed")
+    let started = ProcessInfo.processInfo.systemUptime
+    plugin.handle(FlutterMethodCall(methodName: "setAudioSessionConfig", arguments: [
+      "keepMicrophoneAvailable": true
+    ])) { _ in
+      XCTAssertGreaterThanOrEqual(ProcessInfo.processInfo.systemUptime - started, 0.19)
+      completed.fulfill()
+    }
+    await fulfillment(of: [completed], timeout: 2)
+    XCTAssertEqual(AudioSessionConfig.current, AudioSessionConfig.microphoneAvailable)
+  }
+
+  func testDefaultsToReadiumSession() {
+    XCTAssertEqual(AudioSessionConfig.fromMap(nil), AudioSessionConfig.readiumDefault)
+    XCTAssertEqual(AudioSessionConfig.fromMap([:]), AudioSessionConfig.readiumDefault)
+    XCTAssertEqual(
+      AudioSessionConfig.fromMap(["keepMicrophoneAvailable": false]), AudioSessionConfig.readiumDefault)
+  }
+
+  func testKeepMicrophoneAvailableUsesASessionIOSAccepts() throws {
+    let config = AudioSessionConfig.fromMap(["keepMicrophoneAvailable": true])
+    XCTAssertEqual(config.category, .playAndRecord)
+    // Without these, books play through the earpiece and A2DP and AirPlay routes disappear.
+    XCTAssertEqual(config.options, [.defaultToSpeaker, .allowBluetoothA2DP, .allowAirPlay])
+
+    // iOS throws on an invalid combination, and Readium only logs that error.
+    let session = AVAudioSession.sharedInstance()
+    let (category, mode, policy, options) = (
+      session.category, session.mode, session.routeSharingPolicy, session.categoryOptions
+    )
+    defer { try? session.setCategory(category, mode: mode, policy: policy, options: options) }
+    try session.setCategory(
+      config.category, mode: config.mode, policy: config.routeSharingPolicy, options: config.options)
+  }
+}
+
+final class TTSSessionTests: XCTestCase {
+  @MainActor
+  func testDisposingNavigatorReleasesSynthesizerAndItsSessionUser() async {
+    let publication = Publication(
+      manifest: Manifest(
+        metadata: Metadata(title: "Speech"),
+        readingOrder: [Link(href: "chapter.xhtml", mediaType: .xhtml)]),
+      servicesBuilder: .init(content: DefaultContentService.makeFactory(resourceContentIteratorFactories: [])))
+    let navigator = FlutterTTSNavigator(publication: publication, initialLocator: nil)
+    navigator.initNavigator()
+    weak var synthesizer = navigator.synthesizer
+    XCTAssertNotNil(synthesizer)
+
+    navigator.dispose()
+
+    // Readium posts the stopped state asynchronously before it releases the synthesizer.
+    for _ in 0..<100 where synthesizer != nil {
+      try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    withExtendedLifetime(navigator) {
+      XCTAssertNil(synthesizer)
+    }
+  }
+}
+
+final class MicrophoneAudioSessionTests: XCTestCase {
+  private final class Navigator: AudioSessionUser {
+    func play() {}
+  }
+
+  private final class FakeSession: AudioSessionManaging {
+    var starts: [ObjectIdentifier] = []
+    var ends = 0
+    var playing: [Bool] = []
+
+    func start(with user: AudioSessionUser, isPlaying: Bool) { starts.append(ObjectIdentifier(user)) }
+    func end(for user: AudioSessionUser) { ends += 1 }
+    func user(_ user: AudioSessionUser, didChangePlaying isPlaying: Bool) { playing.append(isPlaying) }
+  }
+
+  @MainActor
+  func testSessionStaysWithOneUserWhenPlaybackMovesToAnotherBook() async {
+    let readium = FakeSession()
+    let session = MicrophoneAudioSession(delegate: readium)
+    let first = Navigator()
+    let second = Navigator()
+
+    session.start(with: first, isPlaying: false)
+    session.user(first, didChangePlaying: true)
+    session.start(with: second, isPlaying: false)
+    session.user(second, didChangePlaying: true)
+    // The first navigator is released late and must not mark the second as paused.
+    session.user(first, didChangePlaying: false)
+    session.end(for: first)
+    await Task { @MainActor in }.value
+
+    XCTAssertEqual(Set(readium.starts).count, 1)
+    XCTAssertEqual(readium.playing, [true, true])
+
+    session.end(for: second)
+    await Task { @MainActor in }.value
+
+    XCTAssertEqual(readium.playing, [true, true, false])
+    XCTAssertEqual(readium.ends, 0)
   }
 }
 
