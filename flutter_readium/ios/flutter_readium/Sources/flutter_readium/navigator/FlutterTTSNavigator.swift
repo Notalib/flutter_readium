@@ -152,10 +152,14 @@ public class FlutterTTSNavigator: FlutterTimebasedNavigator, PublicationSpeechSy
 
   public func dispose() -> Void {
     self.subscriptions.forEach { $0.cancel() }
-    if (self.synthesizer != nil) {
-      self.synthesizer?.stop()
-      self.synthesizer?.delegate = nil
+    if let synthesizer {
+      // stop() dispatches a state callback that reads the delegate asynchronously.
+      synthesizer.delegate = nil
       (self.engine as? AVTTSEngine)?.delegate = nil
+      synthesizer.stop()
+      // Readium ends the audio session user when the synthesizer is released.
+      self.synthesizer = nil
+      self.engine = nil
       self.listener?.timebasedNavigator(self, didChangeState: .init(state: .none))
     }
     self.listener = nil

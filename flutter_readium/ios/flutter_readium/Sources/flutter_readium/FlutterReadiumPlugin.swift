@@ -258,8 +258,16 @@ public class FlutterReadiumPlugin: NSObject, FlutterPlugin, ReadiumShared.Warnin
       AudioRecoveryPolicy.current = AudioRecoveryPolicy.fromMap(args)
       result(nil)
     case "setAudioSessionConfig":
+      let wasDefault = AudioSessionConfig.current == AudioSessionConfig.readiumDefault
       AudioSessionConfig.current = AudioSessionConfig.fromMap(call.arguments as? [String: Any])
-      result(nil)
+      if wasDefault, AudioSessionConfig.current == AudioSessionConfig.microphoneAvailable {
+        // Readium ends the old session asynchronously when its navigator is released.
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200)) {
+          result(nil)
+        }
+      } else {
+        result(nil)
+      }
     case "ttsEnable":
       Task.detached(priority: .high) {
         do {

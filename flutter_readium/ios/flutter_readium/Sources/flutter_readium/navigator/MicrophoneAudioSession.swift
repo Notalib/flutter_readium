@@ -35,7 +35,7 @@ final class MicrophoneAudioSession: AudioSessionManaging {
       guard currentID != id else { return }
       currentID = id
       sessionUser.navigator = user
-      applySession()
+      applyCategory()
       delegate.start(with: sessionUser, isPlaying: isPlaying)
     }
   }
@@ -60,17 +60,16 @@ final class MicrophoneAudioSession: AudioSessionManaging {
     }
   }
 
-  /// Readium only configures the session for a new user, so another audio plugin's changes
-  /// would otherwise stick when the next book starts.
-  private func applySession() {
+  /// Restore the category if another plugin changed it between books. Only Readium should
+  /// activate the session so it can track when to deactivate it in the background.
+  private func applyCategory() {
     let config = sessionUser.audioConfiguration
     let session = AVAudioSession.sharedInstance()
     do {
       try session.setCategory(
         config.category, mode: config.mode, policy: config.routeSharingPolicy, options: config.options)
-      try session.setActive(true)
     } catch {
-      Log.navigator.error("Failed to apply the microphone audio session: \(error)")
+      Log.navigator.error("Failed to configure the microphone audio session: \(error)")
     }
   }
 }

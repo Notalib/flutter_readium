@@ -10,6 +10,8 @@ await FlutterReadium().setAudioSessionConfig(
 
 Call it before enabling playback. A change applies the next time `audioEnable` or `ttsEnable` is called. Pass `const AudioSessionConfig()` to go back to the default.
 
+When switching from default playback, await `closePublication()` first, then await `setAudioSessionConfig` before starting recording. On iOS, the configuration call waits briefly for the previous session to finish closing. The wait is a precaution and cannot guarantee that teardown has finished under every condition.
+
 The plugin does not request microphone permission, record, or restart a recording; the app or its speech plugin does that. Android and web ignore the setting, because playback does not cut off the microphone there.
 
 ## What changes on iOS

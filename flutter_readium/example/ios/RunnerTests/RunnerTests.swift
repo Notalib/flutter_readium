@@ -1,4 +1,5 @@
 import AVFoundation
+import Flutter
 import XCTest
 import ReadiumNavigator
 import ReadiumShared
@@ -228,6 +229,24 @@ final class AudioRecoveryPolicyTests: XCTestCase {
 }
 
 final class AudioSessionConfigTests: XCTestCase {
+  @MainActor
+  func testEnablingMicrophoneWaitsBeforeCompleting() async {
+    let original = AudioSessionConfig.current
+    defer { AudioSessionConfig.current = original }
+    AudioSessionConfig.current = AudioSessionConfig.readiumDefault
+    let plugin = FlutterReadiumPlugin()
+    let completed = expectation(description: "configuration completed")
+    let started = ProcessInfo.processInfo.systemUptime
+    plugin.handle(FlutterMethodCall(methodName: "setAudioSessionConfig", arguments: [
+      "keepMicrophoneAvailable": true
+    ])) { _ in
+      XCTAssertGreaterThanOrEqual(ProcessInfo.processInfo.systemUptime - started, 0.19)
+      completed.fulfill()
+    }
+    await fulfillment(of: [completed], timeout: 2)
+    XCTAssertEqual(AudioSessionConfig.current, AudioSessionConfig.microphoneAvailable)
+  }
+
   func testDefaultsToReadiumSession() {
     XCTAssertEqual(AudioSessionConfig.fromMap(nil), AudioSessionConfig.readiumDefault)
     XCTAssertEqual(AudioSessionConfig.fromMap([:]), AudioSessionConfig.readiumDefault)
@@ -249,6 +268,31 @@ final class AudioSessionConfigTests: XCTestCase {
     defer { try? session.setCategory(category, mode: mode, policy: policy, options: options) }
     try session.setCategory(
       config.category, mode: config.mode, policy: config.routeSharingPolicy, options: config.options)
+  }
+}
+
+final class TTSSessionTests: XCTestCase {
+  @MainActor
+  func testDisposingNavigatorReleasesSynthesizerAndItsSessionUser() async {
+    let publication = Publication(
+      manifest: Manifest(
+        metadata: Metadata(title: "Speech"),
+        readingOrder: [Link(href: "chapter.xhtml", mediaType: .xhtml)]),
+      servicesBuilder: .init(content: DefaultContentService.makeFactory(resourceContentIteratorFactories: [])))
+    let navigator = FlutterTTSNavigator(publication: publication, initialLocator: nil)
+    navigator.initNavigator()
+    weak var synthesizer = navigator.synthesizer
+    XCTAssertNotNil(synthesizer)
+
+    navigator.dispose()
+
+    // Readium posts the stopped state asynchronously before it releases the synthesizer.
+    for _ in 0..<100 where synthesizer != nil {
+      try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    withExtendedLifetime(navigator) {
+      XCTAssertNil(synthesizer)
+    }
   }
 }
 
