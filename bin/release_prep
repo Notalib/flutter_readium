@@ -113,6 +113,15 @@ if ! grep -qE "^[[:space:]]*flutter_readium_platform_interface:[[:space:]]+\^$VE
 fi
 echo "  $PLUGIN_PUBSPEC → flutter_readium_platform_interface: ^$VERSION"
 
+# --- 2b. Refresh the example lockfile ----------------------------------------
+# It records both package versions, so a stale copy is rewritten by the next
+# pub get in example/ and shows up as an unexplained diff.
+(cd "$REPO_ROOT/flutter_readium/example" && flutter pub get >/dev/null) || {
+  echo "ERROR: flutter pub get failed in flutter_readium/example."
+  exit 1
+}
+echo "  flutter_readium/example/pubspec.lock refreshed"
+
 # --- 3. Compile changelog fragments into a dated section --------------------
 "$REPO_ROOT/bin/changelog" build "$VERSION"
 for changelog in "$PLUGIN_CHANGELOG" "$IFACE_CHANGELOG"; do
