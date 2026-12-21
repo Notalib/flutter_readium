@@ -145,9 +145,7 @@ class PdfNavigator :
         locator: Locator,
         animated: Boolean,
         segmentDuration: Double?,
-    ) {
-        go(locator, animated)
-    }
+    ): Boolean = go(locator, animated)
 
     override suspend fun scrollToProgression(progression: Double) {
         val totalPages =

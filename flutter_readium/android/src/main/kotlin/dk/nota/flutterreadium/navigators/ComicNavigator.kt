@@ -267,11 +267,11 @@ class ComicNavigator :
         locator: Locator,
         animated: Boolean,
         segmentDuration: Double?,
-    ) {
+    ): Boolean {
         val navigator =
             imageNavigator ?: run {
                 PluginLog.w(TAG, "::goToLocator. Navigator not ready.")
-                return
+                return false
             }
         return withMainContext {
             navigator.go(locator, animated)

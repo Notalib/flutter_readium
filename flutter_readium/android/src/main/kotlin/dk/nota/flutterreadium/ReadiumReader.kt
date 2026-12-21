@@ -1855,9 +1855,7 @@ object ReadiumReader :
                 return false
             }
 
-        if (navigator is PdfNavigator) return navigator.go(toLocator, animated)
-        navigator.goToLocator(toLocator, animated)
-        return true
+        return navigator.goToLocator(toLocator, animated)
     }
 
     suspend fun epubGoToProgression(progression: Double) {
