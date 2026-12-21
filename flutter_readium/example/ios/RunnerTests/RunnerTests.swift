@@ -335,11 +335,60 @@ final class AudioOutputVolumeTests: XCTestCase {
     XCTAssertEqual(playerVolume(navigator), 0.4)
   }
 
-  // The navigator advances itself so a pause made while the next resource loads holds.
-  func testNavigatorTakesOverAdvancingToTheNextResource() async throws {
-    let navigator = try await makeNavigator()
+  // The toolkit's own advance plays once the next track has loaded, undoing a pause made
+  // while it loads. The navigator advances itself instead.
+  func testPauseWhileTheNextTrackLoadsHolds() async throws {
+    let navigator = try await makeTwoTrackNavigator()
+    let audioNavigator = try XCTUnwrap(navigator._audioNavigator)
+    navigator._playbackIntent = true
 
-    XCTAssertFalse(navigator.navigator(navigator._audioNavigator!, shouldPlayNextResource: MediaPlaybackInfo()))
+    XCTAssertFalse(navigator.navigator(audioNavigator, shouldPlayNextResource: MediaPlaybackInfo()))
+    await navigator.pause()
+
+    let deadline = Date().addingTimeInterval(5)
+    while audioNavigator.playbackInfo.resourceIndex == 0, Date() < deadline {
+      try await Task.sleep(nanoseconds: 20_000_000)
+    }
+    // Lets the advance task finish after the track has changed.
+    try await Task.sleep(nanoseconds: 300_000_000)
+    XCTAssertEqual(audioNavigator.playbackInfo.resourceIndex, 1)
+    XCTAssertEqual(readiumAVPlayer(in: audioNavigator)?.rate, 0)
+  }
+
+  /// Two silent tracks that really load and play, so a play after the advance would show.
+  private func makeTwoTrackNavigator() async throws -> FlutterAudioNavigator {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+    let tracks = ["track1.wav", "track2.wav"]
+    for track in tracks {
+      try silentWav(seconds: 1).write(to: directory.appendingPathComponent(track))
+    }
+    let navigator = FlutterAudioNavigator(
+      publication: Publication(
+        manifest: Manifest(
+          metadata: Metadata(title: "Audiobook"),
+          readingOrder: tracks.map { Link(href: $0, mediaType: .wav, duration: 1) }),
+        container: DirectoryContainer(
+          directory: try XCTUnwrap(FileURL(url: directory)),
+          entries: Set(tracks.compactMap { RelativeURL(path: $0) }))),
+      preferences: FlutterAudioPreferences(),
+      initialLocator: nil)
+    try await navigator.initNavigator()
+    return navigator
+  }
+
+  /// 8 kHz, 16-bit mono PCM.
+  private func silentWav(seconds: Int) -> Data {
+    let dataSize = UInt32(8000 * 2 * seconds)
+    var wav = Data()
+    func append<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { wav.append(contentsOf: $0) } }
+    wav.append(contentsOf: Array("RIFF".utf8)); append(36 + dataSize)
+    wav.append(contentsOf: Array("WAVEfmt ".utf8)); append(UInt32(16)); append(UInt16(1)); append(UInt16(1))
+    append(UInt32(8000)); append(UInt32(16000)); append(UInt16(2)); append(UInt16(16))
+    wav.append(contentsOf: Array("data".utf8)); append(dataSize)
+    wav.append(Data(count: Int(dataSize)))
+    return wav
   }
 }
 
