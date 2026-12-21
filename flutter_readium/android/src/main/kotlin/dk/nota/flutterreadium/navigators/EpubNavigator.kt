@@ -533,11 +533,10 @@ class EpubNavigator :
         locator: Locator,
         animated: Boolean,
         segmentDuration: Double?,
-    ) {
+    ): Boolean =
         withMainContext {
             go(locator, animated, segmentDuration)
         }
-    }
 
     /**
      * When synchronization is disabled, we store the last locator that was attempted to be synced to, so that we can sync to it when synchronization is re-enabled.

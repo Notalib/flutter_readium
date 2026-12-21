@@ -796,7 +796,7 @@ class EpubReaderFragment :
 
         val preferences = model.preferences ?: FlutterEpubPreferences()
         model.preferences = preferences
-        val navigatorFactory = model.navigatorFactory!!
+        val navigatorFactory = model.navigatorFactory ?: return
 
         // App-supplied assets (font faces, setCssInjections/setJavaScriptInjections) must be served
         // to the WebView. Missing files are skipped: serving them crashes Readium's WebViewServer.
