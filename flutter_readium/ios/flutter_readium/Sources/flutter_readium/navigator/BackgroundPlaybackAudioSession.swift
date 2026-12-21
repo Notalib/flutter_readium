@@ -18,7 +18,7 @@ import UIKit
 /// user asked for clears the intent first, so it still releases the session, and closing the
 /// publication still releases it through `end(for:)`.
 final class BackgroundPlaybackAudioSession: AudioSessionManaging {
-  private let delegate = AudioSession.shared
+  private let delegate: AudioSessionManaging
 
   /// Called on the thread that reports the player state. Every writer clears the navigator's
   /// intent flag before pausing the player, which keeps the two in order.
@@ -34,7 +34,8 @@ final class BackgroundPlaybackAudioSession: AudioSessionManaging {
   private var lifecycleObservers: [NSObjectProtocol] = []
 
   @MainActor
-  init(isPlaybackIntended: @escaping () -> Bool) {
+  init(delegate: AudioSessionManaging, isPlaybackIntended: @escaping () -> Bool) {
+    self.delegate = delegate
     self.isPlaybackIntended = isPlaybackIntended
     _isAppActive = UIApplication.shared.applicationState == .active
 

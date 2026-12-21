@@ -120,6 +120,11 @@ internal class PublicationMethodCallHandler : MethodChannel.MethodCallHandler {
                 return Try.success(null)
             }
 
+            // Playback on Android does not cut off the microphone, so there is nothing to configure.
+            "setAudioSessionConfig" -> {
+                return Try.success(null)
+            }
+
             "setCssInjections" -> {
                 @Suppress("UNCHECKED_CAST")
                 val items = arguments as? List<Map<String, Any?>> ?: emptyList()
