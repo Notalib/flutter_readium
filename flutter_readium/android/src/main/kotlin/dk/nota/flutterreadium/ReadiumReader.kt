@@ -9,6 +9,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentManager
 import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryOwner
+import dk.nota.flutterreadium.events.ExternalPlaybackCommandAction
 import dk.nota.flutterreadium.events.NarrationSyncEventChannel
 import dk.nota.flutterreadium.events.ReadiumError
 import dk.nota.flutterreadium.events.ReadiumErrorEventChannel
@@ -2010,6 +2011,12 @@ object ReadiumReader :
      * Emit an external playback command received from system media controls.
      */
     fun emitExternalPlaybackCommand(command: ReadiumExternalPlaybackCommand) {
+        val audioNavigator = audiobookNavigator ?: syncAudiobookNavigator
+        when (command.action) {
+            ExternalPlaybackCommandAction.Play -> audioNavigator?.onMediaSessionPlayWhenReady(true)
+            ExternalPlaybackCommandAction.Pause -> audioNavigator?.onMediaSessionPlayWhenReady(false)
+            else -> {}
+        }
         externalPlaybackCommandEventChannel?.sendEvent(command)
     }
 

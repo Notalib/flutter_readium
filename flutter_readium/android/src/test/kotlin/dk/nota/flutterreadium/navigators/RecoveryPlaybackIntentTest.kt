@@ -10,22 +10,22 @@ internal class RecoveryPlaybackIntentTest {
     @Test
     fun `resumes when the player was playing and the app sent nothing since`() {
         // Covers playback started with play(fromLocator) or from the lock screen.
-        assertTrue(shouldResumeAfterRecovery(playWhenReadyAtFailure = true, appIntentSinceFailure = null))
+        assertTrue(shouldResumeAfterRecovery(playWhenReadyAtFailure = true, intentSinceFailure = null))
     }
 
     @Test
     fun `stays paused when the player was paused at the failure`() {
-        assertFalse(shouldResumeAfterRecovery(playWhenReadyAtFailure = false, appIntentSinceFailure = null))
+        assertFalse(shouldResumeAfterRecovery(playWhenReadyAtFailure = false, intentSinceFailure = null))
     }
 
     @Test
     fun `an app pause during recovery holds`() {
-        assertFalse(shouldResumeAfterRecovery(playWhenReadyAtFailure = true, appIntentSinceFailure = false))
+        assertFalse(shouldResumeAfterRecovery(playWhenReadyAtFailure = true, intentSinceFailure = false))
     }
 
     @Test
     fun `an app play during recovery resumes`() {
-        assertTrue(shouldResumeAfterRecovery(playWhenReadyAtFailure = false, appIntentSinceFailure = true))
+        assertTrue(shouldResumeAfterRecovery(playWhenReadyAtFailure = false, intentSinceFailure = true))
     }
 
     @Test
