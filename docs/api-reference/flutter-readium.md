@@ -41,6 +41,7 @@ await FlutterReadium().closePublication();
 | `setCustomHeaders(headers)` | Set HTTP headers used for all network requests |
 | `setLogLevel(level)` | Set the plugin's internal log verbosity |
 | `setAudioRecoveryPolicy(policy)` | Configure audio-stream error recovery and resource-loading watchdog reporting/recovery. See [error-codes.md](./error-codes.md#audiorecoverypolicy) |
+| `setAudioSessionConfig(config)` | Keep the microphone available during audiobook and TTS playback (`keepMicrophoneAvailable`, iOS only). See [microphone-during-playback.md](../guides/microphone-during-playback.md) |
 
 ## Decorations
 

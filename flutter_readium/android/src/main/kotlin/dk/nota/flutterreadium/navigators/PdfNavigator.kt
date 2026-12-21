@@ -15,7 +15,6 @@ import dk.nota.flutterreadium.withMainContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
@@ -71,9 +70,6 @@ class PdfNavigator :
     override val currentLocator
         get() = pdfNavigator?.currentLocator
 
-    private val navigatorStarted
-        get() = pdfNavigator!!.started
-
     override suspend fun initNavigator() {
         pdfNavigator =
             PdfReaderFragment().apply {
@@ -112,7 +108,7 @@ class PdfNavigator :
         }
         Log.d(TAG, "::go $locator animated:$animated")
         return withMainContext {
-            afterFragmentStarted()
+            if (!navigator.readiness.awaitStart()) return@withMainContext false
             if (!navigator.go(locator, animated)) {
                 Log.w(TAG, "::go - FAILED!")
                 return@withMainContext false
@@ -149,9 +145,7 @@ class PdfNavigator :
         locator: Locator,
         animated: Boolean,
         segmentDuration: Double?,
-    ) {
-        go(locator, animated)
-    }
+    ): Boolean = go(locator, animated)
 
     override suspend fun scrollToProgression(progression: Double) {
         val totalPages =
@@ -187,7 +181,7 @@ class PdfNavigator :
             return
         }
         withMainContext {
-            afterFragmentStarted()
+            if (!fragment.readiness.awaitStart()) return@withMainContext
             fragment.updatePreferences(preferences.toPdfiumPreferences())
         }
     }
@@ -255,17 +249,13 @@ class PdfNavigator :
         super.dispose()
         launch {
             pdfNavigator?.let { fragment ->
+                fragment.readiness.dispose()
                 fragment.removeFromParentFragmentManager()
             }
             coroutineContext.cancelChildren()
             pdfNavigator = null
         }
         state.clear()
-    }
-
-    private suspend fun afterFragmentStarted() {
-        if (navigatorStarted.value) return
-        navigatorStarted.first { it }
     }
 
     companion object {

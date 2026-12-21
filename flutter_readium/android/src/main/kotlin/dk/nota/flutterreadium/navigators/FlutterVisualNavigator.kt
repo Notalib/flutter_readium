@@ -22,7 +22,7 @@ interface FlutterVisualNavigator {
     suspend fun initNavigator()
 
     /**
-     * Navigate to [locator].
+     * Returns whether the navigator accepted the jump to [locator].
      *
      * @param animated whether the transition should be animated.
      * @param segmentDuration optional segment duration hint (seconds) for synchronized audio.
@@ -31,7 +31,7 @@ interface FlutterVisualNavigator {
         locator: Locator,
         animated: Boolean,
         segmentDuration: Double? = null,
-    )
+    ): Boolean
 
     /** Navigate to the next page / resource. */
     suspend fun goForward(animated: Boolean = true)
