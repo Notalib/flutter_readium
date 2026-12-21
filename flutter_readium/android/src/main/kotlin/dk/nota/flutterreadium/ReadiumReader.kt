@@ -1855,6 +1855,7 @@ object ReadiumReader :
                 return false
             }
 
+        if (navigator is PdfNavigator) return navigator.go(toLocator, animated)
         navigator.goToLocator(toLocator, animated)
         return true
     }

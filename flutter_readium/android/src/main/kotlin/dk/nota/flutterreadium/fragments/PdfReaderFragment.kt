@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.readium.adapter.pdfium.navigator.PdfiumNavigatorFragment
 import org.readium.adapter.pdfium.navigator.PdfiumPreferences
@@ -51,7 +52,7 @@ class PdfReaderFragment :
 
     var listener: Listener? = null
 
-    val started = MutableStateFlow(false)
+    internal val readiness = PdfNavigatorReadiness()
 
     private val instance = ++instanceNo
 
@@ -188,7 +189,7 @@ class PdfReaderFragment :
                 childFragmentManager.commitNow { remove(fragment) }
             }
             pdfNavigator = null
-            started.value = false
+            readiness.setStarted(false)
             attachingNavigatorFragment = false
         } finally {
             super.onPause()
@@ -246,6 +247,25 @@ class PdfReaderFragment :
             }
         }
 
-        started.value = true
+        readiness.setStarted(true)
     }
+}
+
+internal class PdfNavigatorReadiness {
+    private enum class State { WAITING, STARTED, DISPOSED }
+
+    private val state = MutableStateFlow(State.WAITING)
+
+    fun setStarted(started: Boolean) {
+        // Removing the fragment can call onPause after disposal.
+        if (state.value != State.DISPOSED) {
+            state.value = if (started) State.STARTED else State.WAITING
+        }
+    }
+
+    fun dispose() {
+        state.value = State.DISPOSED
+    }
+
+    suspend fun awaitStart(): Boolean = state.first { it != State.WAITING } == State.STARTED
 }

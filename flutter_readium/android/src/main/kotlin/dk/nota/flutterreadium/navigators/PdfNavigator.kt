@@ -15,7 +15,6 @@ import dk.nota.flutterreadium.withMainContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
@@ -109,7 +108,7 @@ class PdfNavigator :
         }
         Log.d(TAG, "::go $locator animated:$animated")
         return withMainContext {
-            afterFragmentStarted(navigator)
+            if (!navigator.readiness.awaitStart()) return@withMainContext false
             if (!navigator.go(locator, animated)) {
                 Log.w(TAG, "::go - FAILED!")
                 return@withMainContext false
@@ -184,7 +183,7 @@ class PdfNavigator :
             return
         }
         withMainContext {
-            afterFragmentStarted(fragment)
+            if (!fragment.readiness.awaitStart()) return@withMainContext
             fragment.updatePreferences(preferences.toPdfiumPreferences())
         }
     }
@@ -252,17 +251,13 @@ class PdfNavigator :
         super.dispose()
         launch {
             pdfNavigator?.let { fragment ->
+                fragment.readiness.dispose()
                 fragment.removeFromParentFragmentManager()
             }
             coroutineContext.cancelChildren()
             pdfNavigator = null
         }
         state.clear()
-    }
-
-    // Takes the fragment the caller already holds: dispose() can null pdfNavigator meanwhile.
-    private suspend fun afterFragmentStarted(fragment: PdfReaderFragment) {
-        fragment.started.first { it }
     }
 
     companion object {
