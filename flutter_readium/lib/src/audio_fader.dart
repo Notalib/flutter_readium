@@ -57,8 +57,10 @@ class AudioFader {
   Future<bool> fadeOutAndPause(Duration duration) {
     final running = _fade;
     if (running != null) return running.result;
-    final fade = _fade = _Fade();
-    return fade.result = _run(fade, duration);
+    final fade = _Fade();
+    _fade = fade;
+    fade.result = _run(fade, duration);
+    return fade.result;
   }
 
   /// Stops a running fade at the app's volume, without pausing.
@@ -89,8 +91,10 @@ class AudioFader {
       await fade.finished;
       return _pausePlayer();
     }
-    final pausing = fade.pausing = _pausePlayer();
-    fade.skipRamp();
+    final pausing = _pausePlayer();
+    fade
+      ..pausing = pausing
+      ..skipRamp();
     return pausing;
   }
 
@@ -113,7 +117,8 @@ class AudioFader {
       await _ramp(fade, duration);
       if (fade.cancelled) return false;
       // Also after the player reported a pause: Android reports one while it buffers.
-      await (fade.pausing ??= _pausePlayer());
+      fade.pausing ??= _pausePlayer();
+      await fade.pausing;
       // iOS answers before it has paused.
       await fade.stopped.timeout(settleTimeout, onTimeout: () => _log.w('No stop reported after the fade'));
       return true;
@@ -130,9 +135,10 @@ class AudioFader {
   /// without a fade beats playing on.
   Future<void> _ramp(_Fade fade, Duration duration) async {
     final stopwatch = clock.stopwatch()..start();
+    final total = duration.inMicroseconds;
     while (!fade.interrupted) {
-      final t = stopwatch.elapsedMicroseconds / max(duration.inMicroseconds, 1);
-      _gain = t < 1 && duration > Duration.zero ? _gainAt(t) : 0;
+      final progress = total > 0 ? stopwatch.elapsedMicroseconds / total : 1.0;
+      _gain = progress < 1 ? _gainAt(progress) : 0;
       try {
         await _applyVolume();
       } on Object catch (error) {
@@ -146,7 +152,10 @@ class AudioFader {
 
   /// Loudness falls in decibels, eased only at the start: the fade begins without a
   /// jolt and keeps falling to the end instead of lingering near silence.
-  static double _gainAt(double t) => pow(10, _floorDb * (1 - cos(pi * t / 2)) / 20).toDouble();
+  static double _gainAt(double progress) {
+    final decibels = _floorDb * (1 - cos(pi * progress / 2));
+    return pow(10, decibels / 20).toDouble();
+  }
 
   Future<void> _applyVolumeOrLog() async {
     try {
@@ -195,10 +204,15 @@ class _Fade {
   /// Completes when the player reports that it stopped, or on [cancel].
   Future<void> get stopped => _stopped.future;
 
-  /// Completes when the volume is set back. Never fails, and does not hold up playback
-  /// for long if the player does not answer.
-  Future<void> get finished =>
-      result.then<void>((_) {}, onError: (Object _) {}).timeout(AudioFader.settleTimeout, onTimeout: () {});
+  /// Completes when the volume is set back, or after [AudioFader.settleTimeout] at most.
+  /// Never fails, so a play waiting for it still starts.
+  Future<void> get finished async {
+    try {
+      await result.timeout(AudioFader.settleTimeout);
+    } on Object {
+      // A failed or slow fade must not hold up playback.
+    }
+  }
 
   void cancel() {
     cancelled = true;

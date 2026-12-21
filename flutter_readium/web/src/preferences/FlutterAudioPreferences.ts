@@ -32,16 +32,28 @@ let volumeWarningLogged = false;
 export function setOutputVolume(volume: number, nav: AudioNavigator | undefined): void {
   outputVolume = volume;
   if (!nav) return;
-  // Upstream keeps the engine private; this is the only way to change volume without side effects.
-  const engine = (nav as unknown as { pool?: { audioEngine?: { setVolume?: unknown } } }).pool?.audioEngine;
-  if (typeof engine?.setVolume !== "function") {
+  const engine = audioEngineOf(nav);
+  if (!engine) {
     if (!volumeWarningLogged) {
       volumeWarningLogged = true;
       log.warn("AudioNavigator engine not found; volume applies to new navigators only");
     }
     return;
   }
-  (engine.setVolume as (v: number) => void).call(engine, volume);
+  engine.setVolume(volume);
+}
+
+interface VolumeControl {
+  setVolume(volume: number): void;
+}
+
+/**
+ * The navigator's audio engine, or undefined when a toolkit update moved it. Upstream keeps the
+ * engine private; it is the only way to change volume without side effects.
+ */
+export function audioEngineOf(nav: AudioNavigator): VolumeControl | undefined {
+  const engine = (nav as unknown as { pool?: { audioEngine?: Partial<VolumeControl> } }).pool?.audioEngine;
+  return typeof engine?.setVolume === "function" ? (engine as VolumeControl) : undefined;
 }
 
 /**

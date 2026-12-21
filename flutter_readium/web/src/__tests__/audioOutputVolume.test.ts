@@ -3,6 +3,7 @@ import { AudioNavigator } from "@readium/navigator";
 import { Link, Links, Manifest, Metadata, Publication } from "@readium/shared";
 import {
   applyAudioPreferences,
+  audioEngineOf,
   audioPreferencesFromJson,
   setOutputVolume,
 } from "../preferences/FlutterAudioPreferences";
@@ -61,8 +62,7 @@ describe("audio output volume", () => {
     const listeners = new Proxy({}, { get: () => () => {} }) as ConstructorParameters<typeof AudioNavigator>[1];
     const nav = new AudioNavigator(publication, listeners);
 
-    const engine = (nav as unknown as { pool?: { audioEngine?: { setVolume?: unknown } } }).pool?.audioEngine;
-    expect(typeof engine?.setVolume).toBe("function");
+    expect(audioEngineOf(nav)).toBeDefined();
     nav.destroy();
   });
 });
