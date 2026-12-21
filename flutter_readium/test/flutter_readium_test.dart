@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_readium/flutter_readium.dart';
@@ -115,16 +116,19 @@ class MockFlutterReadiumPlatform with MockPlatformInterfaceMixin implements Flut
   ) async {}
 
   @override
-  Future<void> play(Locator? fromLocator) async {}
+  Future<void> play(Locator? fromLocator) async => calls.add('play');
 
   @override
-  Future<void> pause() async {}
+  Future<void> pause() async {
+    calls.add('pause');
+    _timebasedController.add(const ReadiumTimebasedState(state: TimebasedState.paused));
+  }
 
   @override
-  Future<void> resume() async {}
+  Future<void> resume() async => calls.add('resume');
 
   @override
-  Future<void> stop() async {}
+  Future<void> stop() async => calls.add('stop');
 
   @override
   Future<void> next() async {}
@@ -133,7 +137,7 @@ class MockFlutterReadiumPlatform with MockPlatformInterfaceMixin implements Flut
   Future<void> previous() async {}
 
   @override
-  Future<void> ttsEnable(TTSPreferences? preferences) async {}
+  Future<void> ttsEnable(TTSPreferences? preferences) async => calls.add('ttsEnable');
 
   @override
   Future<void> ttsSetPreferences(TTSPreferences preferences) async {}
@@ -158,11 +162,23 @@ class MockFlutterReadiumPlatform with MockPlatformInterfaceMixin implements Flut
     AudioPreferences? prefs,
     Locator? fromLocator,
   }) async {
+    calls.add('audioEnable');
     await _maybeThrow('audioEnable', null);
   }
 
   @override
   Future<void> audioSetPreferences(AudioPreferences prefs) async {}
+
+  final volumes = <double>[];
+
+  /// Playback and volume calls, in order.
+  final calls = <String>[];
+
+  @override
+  Future<void> audioSetVolume(double volume) async {
+    volumes.add(volume);
+    calls.add('volume $volume');
+  }
 
   @override
   Future<void> audioSeekBy(Duration offset) async {}
@@ -354,6 +370,100 @@ void main() {
         () => reader.audioEnable(),
         throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'InvalidArgument')),
       );
+    });
+  });
+
+  group('audioSetVolume', () {
+    test('clamps the volume to 0–1', () async {
+      await reader.audioSetVolume(-0.5);
+      await reader.audioSetVolume(0.3);
+      await reader.audioSetVolume(2);
+
+      expect(platform.volumes, [0.0, 0.3, 1.0]);
+    });
+
+    test('rejects a non-finite volume', () {
+      expect(() => reader.audioSetVolume(double.nan), throwsArgumentError);
+      expect(() => reader.audioSetVolume(double.infinity), throwsArgumentError);
+      expect(platform.volumes, isEmpty);
+    });
+  });
+
+  group('audioFadeOutAndPause', () {
+    /// Starts a 5 s fade, runs [during] after 2 s, and returns the calls from then on, then the fade's result.
+    List<Object?> during(Future<void> Function() during) {
+      late List<String> calls;
+      bool? result;
+      fakeAsync((async) {
+        unawaited(reader.audioSetVolume(1));
+        async.flushMicrotasks();
+        unawaited(reader.audioFadeOutAndPause(const Duration(seconds: 5)).then((v) => result = v));
+        async.elapse(const Duration(seconds: 2));
+        expect(platform.volumes.last, inExclusiveRange(0, 1));
+
+        platform.calls.clear();
+        unawaited(during());
+        async.elapse(const Duration(milliseconds: 50));
+        calls = [...platform.calls];
+        // Leave the singleton without a fade for the next test.
+        unawaited(reader.audioCancelFadeOut());
+        async.elapse(const Duration(seconds: 5));
+      });
+      return [...calls, result];
+    }
+
+    test('pauses and sets the volume back', () {
+      fakeAsync((async) {
+        unawaited(reader.audioSetVolume(0.6));
+        unawaited(reader.audioFadeOutAndPause(const Duration(seconds: 1)));
+        async.elapse(const Duration(milliseconds: 1100));
+
+        expect(platform.calls.sublist(platform.calls.length - 3), ['volume 0.0', 'pause', 'volume 0.6']);
+      });
+    });
+
+    // Each of these starts playback, so a new one belongs here too.
+    final starts = <String, Future<void> Function()>{
+      'play': () => reader.play(null),
+      'resume': () => reader.resume(),
+      'audioEnable': () => reader.audioEnable(),
+      'ttsEnable': () => reader.ttsEnable(null),
+    };
+    for (final MapEntry(key: name, value: start) in starts.entries) {
+      test('$name cancels it and sets the volume back first', () {
+        expect(during(start), ['volume 1.0', 'volume 1.0', name, false]);
+      });
+    }
+
+    test('pause pauses first, then sets the volume back', () {
+      expect(during(() => reader.pause()), ['pause', 'volume 1.0', true]);
+    });
+
+    test('stop stops first, then sets the volume back', () {
+      expect(during(() => reader.stop()), ['stop', 'volume 1.0', false]);
+    });
+
+    test('closePublication drops it and sets the volume back', () {
+      expect(during(() => reader.closePublication()), ['volume 1.0', false]);
+    });
+
+    test('audioCancelFadeOut sets the volume back without pausing', () {
+      expect(during(() => reader.audioCancelFadeOut()), ['volume 1.0', false]);
+    });
+
+    test('a skip from the lock screen cancels it and sets the volume back', () {
+      const skip = ReadiumExternalPlaybackCommand(action: ExternalPlaybackCommandAction.seekForward);
+      expect(during(() async => platform.emitExternalPlaybackCommand(skip)), ['volume 1.0', false]);
+    });
+
+    test('seeking and navigation leave it running', () {
+      final calls = during(() async {
+        await reader.audioSeekBy(const Duration(seconds: 10));
+        await reader.next();
+        await reader.previous();
+      });
+
+      expect(calls, isNot(contains('volume 1.0')));
     });
   });
 

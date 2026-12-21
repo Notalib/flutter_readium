@@ -75,6 +75,17 @@ Available voices include the platform identifier, name, language, network status
 | `audioEnable(prefs, fromLocator)` | Enable audio playback. See [preferences.md](./preferences.md#audiopreferences) |
 | `audioSetPreferences(prefs)` | Update audio preferences. See [preferences.md](./preferences.md#audiopreferences) |
 | `audioSeekBy(offset)` | Seek by a Duration offset rounded to whole seconds (positive = forwards, negative = backwards) |
+| `audioSetVolume(volume)` | Set the audio and media-overlay volume, 0.0–1.0 (clamped). Not a preference: it applies at once, also before playback starts, and is kept across publications. No effect on TTS. |
+| `audioFadeOutAndPause(duration)` | Fade to silence, pause, and set the volume back, for example when a sleep timer ends |
+| `audioCancelFadeOut()` | Cancel a running fade and keep playing at the set volume |
+
+`audioFadeOutAndPause` returns `true` once playback is paused, and `false` if the fade was cancelled. The volume is back when it completes, so later playback is never quiet, also from the lock screen. `play`, `resume`, `audioEnable`, `ttsEnable`, `stop` and `closePublication` cancel it, and so does a skip from the lock screen or a headset on Android and iOS (web does not report those); `pause` pauses at once. Seeking and navigation from the app do not cancel it, so call `audioCancelFadeOut` when the user does that. TTS volume cannot change: call `pause` for TTS instead. Design and alternatives: [ADR 0004](../adr/0004-audio-output-volume.md).
+
+```dart
+await reader.audioSetVolume(0.3); // the first sound of the next audiobook is already at 0.3
+
+final paused = await reader.audioFadeOutAndPause(const Duration(seconds: 5));
+```
 
 ## Shared playback controls
 

@@ -126,6 +126,7 @@ function fakeComicNav() {
 
 function fakeAudioNav() {
   return {
+    pool: { audioEngine: { setVolume: jest.fn() } },
     currentLocator: textLocator("p1"),
     stop: jest.fn(),
     destroy: jest.fn(),

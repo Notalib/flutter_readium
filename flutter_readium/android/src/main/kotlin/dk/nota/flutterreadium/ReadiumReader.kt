@@ -9,6 +9,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentManager
 import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryOwner
+import dk.nota.flutterreadium.events.ExternalPlaybackCommandAction
 import dk.nota.flutterreadium.events.NarrationSyncEventChannel
 import dk.nota.flutterreadium.events.ReadiumError
 import dk.nota.flutterreadium.events.ReadiumErrorEventChannel
@@ -1708,6 +1709,19 @@ object ReadiumReader :
         }
     }
 
+    /**
+     * Output volume (0–1) for audiobook and media-overlay playback. Kept for the process, so
+     * it survives closing a publication and applies to every navigator created later.
+     */
+    @Volatile
+    var audioVolume: Double = 1.0
+        private set
+
+    suspend fun audioSetVolume(volume: Double) {
+        audioVolume = volume
+        (audiobookNavigator ?: syncAudiobookNavigator)?.applyVolume()
+    }
+
     suspend fun audioUpdatePreferences(preferences: FlutterAudioPreferences) {
         _audioPreferences = preferences
 
@@ -1997,6 +2011,12 @@ object ReadiumReader :
      * Emit an external playback command received from system media controls.
      */
     fun emitExternalPlaybackCommand(command: ReadiumExternalPlaybackCommand) {
+        val audioNavigator = audiobookNavigator ?: syncAudiobookNavigator
+        when (command.action) {
+            ExternalPlaybackCommandAction.Play -> audioNavigator?.onMediaSessionPlayWhenReady(true)
+            ExternalPlaybackCommandAction.Pause -> audioNavigator?.onMediaSessionPlayWhenReady(false)
+            else -> {}
+        }
         externalPlaybackCommandEventChannel?.sendEvent(command)
     }
 

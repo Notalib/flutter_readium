@@ -661,6 +661,51 @@ void main() {
       }
     });
 
+    // The volume comes back when the player reports that it stopped. If a platform stops
+    // reporting that, the fade takes settleTimeout (2 s) longer and fails here.
+    testWidgets('a fade-out pauses, and play during one keeps playing', (_) async {
+      final path = harness.fixturePath(
+        FixtureKeys.audiobook,
+        reason: 'Fixture ${FixtureKeys.audiobook} missing from asset bundle',
+      );
+      await harness.readium.openPublication(path);
+
+      final states = <ReadiumTimebasedState>[];
+      final sub = harness.readium.onTimebasedPlayerStateChanged.listen(states.add);
+      addTearDown(sub.cancel);
+      // Nearly silent, so a run on a developer machine is not heard.
+      addTearDown(() => harness.readium.audioSetVolume(1));
+      await harness.readium.audioSetVolume(0.01);
+
+      await harness.readium.audioEnable(prefs: AudioPreferences(speed: 1.0));
+      await harness.readium.play(null);
+      Future<void> waitForState(TimebasedState state, String reason) => waitUntil(
+        () => states.isNotEmpty && states.last.state == state,
+        timeout: const Duration(seconds: 20),
+        reason: reason,
+      );
+      await waitForState(TimebasedState.playing, 'Never reached playing state');
+
+      const fade = Duration(seconds: 1);
+      final stopwatch = Stopwatch()..start();
+      expect(await harness.readium.audioFadeOutAndPause(fade), isTrue);
+      expect(stopwatch.elapsed, greaterThanOrEqualTo(fade));
+      expect(stopwatch.elapsed, lessThan(fade + const Duration(milliseconds: 1500)));
+      expect(states.last.state, TimebasedState.paused);
+
+      await harness.readium.resume();
+      await waitForState(TimebasedState.playing, 'resume() after the fade did not play');
+
+      final cancelled = harness.readium.audioFadeOutAndPause(const Duration(seconds: 3));
+      await Future<void>.delayed(const Duration(seconds: 1));
+      await harness.readium.play(null);
+      expect(await cancelled, isFalse);
+      await Future<void>.delayed(const Duration(seconds: 3));
+      expect(states.last.state, TimebasedState.playing);
+
+      await harness.readium.pause();
+    });
+
     group(
       'native audio controls',
       skip: kIsWeb ? 'Real audio playback is not available in the web test harness' : null,

@@ -37,6 +37,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import org.readium.adapter.exoplayer.audio.ExoPlayerEngine
 import org.readium.adapter.exoplayer.audio.ExoPlayerEngineProvider
 import org.readium.adapter.exoplayer.audio.ExoPlayerNavigatorFactory
 import org.readium.adapter.exoplayer.audio.ExoPlayerPreferences
@@ -53,6 +54,8 @@ import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.util.DebugError
 import org.readium.r2.shared.util.Error
 import org.readium.r2.shared.util.getOrElse
+import org.readium.r2.shared.util.units.Hz
+import org.readium.r2.shared.util.units.hz
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.time.Duration
@@ -60,6 +63,9 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 private const val TAG = "AudioNavigator"
+
+/** Same default as iOS and web. */
+private const val DEFAULT_UPDATE_INTERVAL_SECS = 0.2
 
 /** Max time [goToLocator] waits for ExoPlayer to reflect a seek before giving up. */
 private val SEEK_SETTLE_TIMEOUT = 5.seconds
@@ -75,6 +81,33 @@ internal fun shouldWatchForResourceLoading(
     ended: Boolean,
     suppressed: Boolean,
 ): Boolean = playWhenReady && !ended && !suppressed
+
+/**
+ * Whether recovery plays the rebuilt player: as the failed player was, unless a play or pause
+ * from the app, lock screen or notification came since the failure.
+ */
+internal fun shouldResumeAfterRecovery(
+    playWhenReadyAtFailure: Boolean,
+    intentSinceFailure: Boolean?,
+): Boolean = intentSinceFailure ?: playWhenReadyAtFailure
+
+internal enum class RecoveryOutcome { PLAYING, PAUSED, FAILED }
+
+/**
+ * How a recovery attempt ended, or null while it is undecided. A paused player never advances,
+ * so a pause ends the attempt instead of counting as a failure.
+ */
+internal fun recoveryOutcome(
+    failed: Boolean,
+    playWhenReady: Boolean,
+    advanced: Boolean,
+): RecoveryOutcome? =
+    when {
+        failed -> RecoveryOutcome.FAILED
+        !playWhenReady -> RecoveryOutcome.PAUSED
+        advanced -> RecoveryOutcome.PLAYING
+        else -> null
+    }
 
 internal class AudioResourceLoadingWatchdog(
     private val timeoutMillis: Long,
@@ -163,6 +196,17 @@ open class AudiobookNavigator(
      */
     private var recoveryJob: Job? = null
 
+    /** Whether the failed player was set to play when recovery started. */
+    @Volatile
+    private var playWhenReadyAtFailure: Boolean = false
+
+    /**
+     * The last play or pause since recovery started, from the app or the media session, or
+     * null if none. Recovery reads it so a pause made during a retry holds.
+     */
+    @Volatile
+    private var intentSinceFailure: Boolean? = null
+
     /**
      * Snapshotted at construction time from [ReadiumReader.audioRecoveryPolicy] — per the
      * plugin's "no mid-stream reconfiguration" contract, a policy change via
@@ -223,8 +267,14 @@ open class AudiobookNavigator(
                             ?: ControlPanelInfoType.STANDARD,
                     coverCache = coverImageCache,
                 )
-            }),
+            }, configuration = ExoPlayerEngine.Configuration(positionRefreshRate = positionRefreshRate())),
         )
+
+    /** Upstream polls the position at 2 Hz unless told otherwise; match the other platforms. */
+    private fun positionRefreshRate(): Hz {
+        val intervalSecs = (preferences.updateIntervalSecs ?: DEFAULT_UPDATE_INTERVAL_SECS).coerceAtLeast(0.05)
+        return (1.0 / intervalSecs).hz
+    }
 
     /**
      * Runs [create] on the main context in a detached coroutine and waits at most
@@ -329,6 +379,7 @@ open class AudiobookNavigator(
             }
 
             audioNavigator = newNavigator
+            applyVolume(newNavigator)
             setupNavigatorListeners()
         }
     }
@@ -370,6 +421,7 @@ open class AudiobookNavigator(
             }
 
             audioNavigator = newNavigator
+            applyVolume(newNavigator)
             setupNavigatorListeners()
 
             try {
@@ -421,6 +473,7 @@ open class AudiobookNavigator(
     }
 
     override suspend fun play(fromLocator: Locator?) {
+        intentSinceFailure = true
         // A client-initiated retry after terminal failure: the failed player is never
         // reusable (no re-prepare API), so rebuild fresh at the requested/last locator.
         if (isTerminallyFailed) {
@@ -457,6 +510,7 @@ open class AudiobookNavigator(
     }
 
     override suspend fun pause() {
+        intentSinceFailure = false
         val navigator = ensureNavigator()
         resetResourceLoadingWatchdog(navigator.playback.value.index)
 
@@ -466,6 +520,7 @@ open class AudiobookNavigator(
     }
 
     override suspend fun resume() {
+        intentSinceFailure = true
         val navigator = ensureNavigatorWithOpenMediaSession()
 
         withMainContext {
@@ -473,6 +528,11 @@ open class AudiobookNavigator(
             navigator.play()
             armResourceLoadingWatchdog(navigator)
         }
+    }
+
+    /** A play or pause from the lock screen or notification, which bypasses [play] and [pause]. */
+    fun onMediaSessionPlayWhenReady(playWhenReady: Boolean) {
+        intentSinceFailure = playWhenReady
     }
 
     override suspend fun goBackward() {
@@ -685,6 +745,21 @@ open class AudiobookNavigator(
         }
     }
 
+    /** Writes [ReadiumReader.audioVolume] to the current player, if there is one. */
+    suspend fun applyVolume() {
+        val navigator =
+            audioNavigator ?: run {
+                PluginLog.d(TAG, "::applyVolume - no navigator yet, applied on creation")
+                return
+            }
+        withMainContext { applyVolume(navigator) }
+    }
+
+    /** Must run on the main thread, like every Media3 player call. */
+    private fun applyVolume(navigator: AudioNavigator<ExoPlayerSettings, ExoPlayerPreferences>) {
+        navigator.asMedia3Player().volume = ReadiumReader.audioVolume.toFloat()
+    }
+
     /**
      * Updates Audio preferences, does not override current preferences if props are null
      */
@@ -796,7 +871,7 @@ open class AudiobookNavigator(
 
                 when (val action = error.audioStreamAction()) {
                     AudioStreamErrorAction.Retry -> {
-                        startRecovery(error, terminalCode = "AudioStreamNetworkError")
+                        startRecovery(error, terminalCode = "AudioStreamNetworkError", playWhenReady = pb.playWhenReady)
                     }
 
                     is AudioStreamErrorAction.Fail -> {
@@ -833,10 +908,13 @@ open class AudiobookNavigator(
     private fun startRecovery(
         error: Error,
         terminalCode: String,
+        playWhenReady: Boolean,
     ) {
         if (disposed) return // publication closed - do not start recovering
         if (recoveryJob != null) return // recovery already in progress
         resetResourceLoadingWatchdog()
+        playWhenReadyAtFailure = playWhenReady
+        intentSinceFailure = null
 
         val resumeLocator = state[CURRENT_TIMEBASE_LOCATOR_KEY] as? Locator ?: initialLocator
         val href = resumeLocator?.href?.toString() ?: "unknown"
@@ -865,11 +943,27 @@ open class AudiobookNavigator(
 
                         val navigator = rebuildNavigator(resumeLocator)
                         if (navigator != null) {
+                            // Paused before the failure or while recovering: keep the fresh player paused
+                            // at the resume point.
+                            if (!shouldResumeAfterRecovery(playWhenReadyAtFailure, intentSinceFailure)) {
+                                timebaseListener.onTimebasedPlaybackStateChanged(TimebasedState.Paused)
+                                return@launch
+                            }
                             withMainContext { navigator.play() }
 
                             val verifyTimeoutMs = (recoveryPolicy.connectionTimeoutSeconds * 1000).toLong()
-                            if (playbackAdvanced(navigator, withinMillis = verifyTimeoutMs)) {
-                                return@launch // recovered - regular state emissions resume
+                            when (awaitRecoveryOutcome(navigator, withinMillis = verifyTimeoutMs)) {
+                                // Regular state emissions resume.
+                                RecoveryOutcome.PLAYING -> {
+                                    return@launch
+                                }
+
+                                RecoveryOutcome.PAUSED -> {
+                                    timebaseListener.onTimebasedPlaybackStateChanged(TimebasedState.Paused)
+                                    return@launch
+                                }
+
+                                RecoveryOutcome.FAILED -> {}
                             }
                         }
                     }
@@ -883,24 +977,26 @@ open class AudiobookNavigator(
     }
 
     /**
-     * True once [offsetAdvanced] within [withinMillis]. Being in a Ready/playing state
-     * alone is not a reliable recovery signal.
+     * Waits for [recoveryOutcome], or fails after [withinMillis]. Being in a Ready/playing
+     * state alone is not a reliable recovery signal.
      */
-    private suspend fun playbackAdvanced(
+    private suspend fun awaitRecoveryOutcome(
         navigator: AudioNavigator<ExoPlayerSettings, ExoPlayerPreferences>,
         withinMillis: Long,
-    ): Boolean {
+    ): RecoveryOutcome {
         val startOffset = navigator.playback.value.offset
         val deadline = SystemClock.elapsedRealtime() + withinMillis
 
         while (SystemClock.elapsedRealtime() < deadline && isActive) {
-            if (offsetAdvanced(navigator, startOffset)) return true
-            if (navigator.playback.value.state is AudioNavigator.State.Failure<*>) {
-                return false
-            }
             delay(500)
+            recoveryOutcome(
+                failed = navigator.playback.value.state is AudioNavigator.State.Failure<*>,
+                // From the player: the playback flow can still lag behind the play() just sent.
+                playWhenReady = withMainContext { navigator.asMedia3Player().playWhenReady },
+                advanced = offsetAdvanced(navigator, startOffset),
+            )?.let { return it }
         }
-        return false
+        return RecoveryOutcome.FAILED
     }
 
     /**
@@ -966,6 +1062,8 @@ open class AudiobookNavigator(
                 startRecovery(
                     DebugError("Resource loading did not advance playback within ${recoveryPolicy.stallTimeoutSeconds}s"),
                     terminalCode = "AudioStreamNetworkError",
+                    // The watchdog only runs while playback is requested.
+                    playWhenReady = true,
                 )
             } else {
                 timebaseListener.onTimebasedPlaybackStateChanged(TimebasedState.Loading)
