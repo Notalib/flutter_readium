@@ -172,6 +172,22 @@ final class TTSInterruptionTests: XCTestCase {
     navigator.dispose()
   }
 
+  func testRemoteCommandsStayUntilDispose() async {
+    let (navigator, engine) = await makePlaying()
+    let targets = { navigator.nowPlayingUpdater.commandTargets.count }
+    let registered = targets()
+    XCTAssertGreaterThan(registered, 0)
+
+    // A late stopped state must not remove the targets of a session that plays again.
+    navigator.synthesizer?.stop()
+    await navigator.play(fromLocator: nil)
+    await waitUntil("second play") { engine.spoken.count == 2 }
+    XCTAssertEqual(targets(), registered)
+
+    navigator.dispose()
+    XCTAssertEqual(targets(), 0)
+  }
+
   func testNavigatorIsFreedAfterDispose() async {
     ExternalTTSBridge.shared.enabled = true
     defer { ExternalTTSBridge.shared.enabled = false }
