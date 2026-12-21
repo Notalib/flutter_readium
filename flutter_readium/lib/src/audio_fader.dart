@@ -97,6 +97,8 @@ class AudioFader {
   /// Runs [stop], which ends playback, and then drops a running fade.
   Future<void> stopWith(Future<void> Function() stop) async {
     final fade = _fade;
+    // A play may be waiting for the same fade. Stop after it, in call order.
+    if (fade != null && fade.cancelled) await fade.finished;
     await stop();
     fade?.cancel();
     await fade?.finished;

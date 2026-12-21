@@ -481,6 +481,21 @@ void main() {
     });
   });
 
+  test('stop right after play mid-fade keeps the call order', () {
+    midFade((async, result) {
+      unawaited(fader.playWith(player.play));
+      unawaited(
+        fader.stopWith(() async {
+          await Future<void>.delayed(player.latency);
+          player.events.add('stop');
+        }),
+      );
+      async.elapse(const Duration(seconds: 5));
+
+      expect(player.events, ['play', 'stop']);
+    });
+  });
+
   test('a slow volume write never lands after a newer one', () {
     fakeAsync((async) {
       final jitter = [const Duration(milliseconds: 100), Duration.zero];
