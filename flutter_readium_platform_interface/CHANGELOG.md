@@ -5,6 +5,34 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 <!-- towncrier release notes start -->
 
+## [0.11.0] - 2026-12-21
+
+### Added
+
+- **Margin marker decorations.**
+  `DecorationStyle.marginMarker` shows a text label or a built-in icon (bookmark, note or star) in the margin, level with the first line of a locator, on iOS, Android and web.
+  By default a marker sits a small gap from the text column; `anchor: MarginAnchor.page` puts it at the page edge instead. Use it for printed page numbers or bookmarked highlights. See the [margin markers guide](https://github.com/Notalib/flutter_readium/blob/main/docs/guides/margin-markers.md).
+- **Room for margin markers at any font size.**
+  At large font sizes a margin marker could overlap the text, because the page margin does not grow with the font.
+  The opt-in `EPUBPreferences.makeSpaceForMarginDecoration` widens the side margins with the font size so markers fit, on iOS, Android and web. See the [margin markers guide](https://github.com/Notalib/flutter_readium/blob/main/docs/guides/margin-markers.md#margin-width).
+- **`Locations.progressionEnd` getter.**
+  Reads the viewport's trailing-edge progression (0–1) that `flutter_readium` adds to emitted locators; `null` when the platform did not report it.
+- **`openPublicationFromBytes(bytes, fileName)`** opens a packaged archive (.webpub, .audiobook, .divina, .cbz) from a byte buffer, e.g. a file picked with `file_picker`. Web-only: native platforms already open these archives from a URL, so write the bytes to a file and use `openPublication` there.
+- **`setAudioSessionConfig` and `AudioSessionConfig`.**
+  `keepMicrophoneAvailable` stops playback from cutting off the app's own recording. It takes effect on iOS; Android and web ignore it.
+- **iOS, Android: TTS can play audio from your own voice engine.**
+  `ttsSetExternalEngine` takes a function that turns each utterance into an audio file, so apps can use on-device neural voices or a cloud TTS API instead of the platform voices.
+  Readium keeps splitting, highlighting and navigation. See [Custom TTS Engine](https://github.com/Notalib/flutter_readium/blob/main/docs/guides/custom-tts-engine.md).
+
+### Fixed
+
+- **`Locations.physicalPage` now reads the page sent by the native readers.**
+  Android and iOS send the physical page as a `physicalPage` location, but the getter only read
+  a `physicalPage=` fragment, so it returned null. The fragment is still used as fallback.
+  `copyWithPhysicalPageNumber` now writes the `physicalPage` location and removes the fragment.
+- **`ReaderDecorationStyle.fromJson` no longer throws for a tinted style.**
+  It read `tint` as an integer, but `toJson` sends a CSS colour string, so round-tripping any tinted style failed. It now parses the CSS string.
+
 ## [0.10.2] - 2026-11-30
 
 ### Added

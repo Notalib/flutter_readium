@@ -5,6 +5,123 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 <!-- towncrier release notes start -->
 
+## [0.11.0] - 2026-12-21
+
+### Changed (breaking)
+
+- **Android: `minSdkVersion` is now 25 (Android 7.1).**
+  Android 7.0 offers only the P-256 curve in TLS handshakes, which hosts with hardened TLS settings now refuse, so remote publications fail to stream. Raise `minSdk` in your app's `android/app/build.gradle(.kts)` to 25.
+- **Web: `audioEnable()` no longer starts playback.**
+  On web it always started playing, so an app that opened a book paused (after a page reload, say) still played sound. It now only prepares audio at the start locator, as on iOS and Android. If your web app relied on `audioEnable()` to start playback, call `play()` after it.
+
+### Added
+
+- **Margin marker decorations.**
+  `DecorationStyle.marginMarker` shows a text label or a built-in icon (bookmark, note or star) in the margin, level with the first line of a locator, on iOS, Android and web.
+  By default a marker sits a small gap from the text column; `anchor: MarginAnchor.page` puts it at the page edge instead. Use it for printed page numbers or bookmarked highlights. See the [margin markers guide](https://github.com/Notalib/flutter_readium/blob/main/docs/guides/margin-markers.md).
+- **Narration locators now include the current physical page on Android and iOS.**
+  Audio locators from synchronized narration carry `physicalPage` in their locations: the label
+  of the latest `pageList` entry at or before the narrated text, e.g. `"42"` or `"iv"`. Read it
+  with `locator.locations?.physicalPage`. It is absent when the publication has no page list.
+- **Room for margin markers at any font size.**
+  At large font sizes a margin marker could overlap the text, because the page margin does not grow with the font.
+  The opt-in `EPUBPreferences.makeSpaceForMarginDecoration` widens the side margins with the font size so markers fit, on iOS, Android and web. See the [margin markers guide](https://github.com/Notalib/flutter_readium/blob/main/docs/guides/margin-markers.md#margin-width).
+- **Web: `openPublicationFromBytes` opens picked zip archives.**
+  The archive is unpacked into browser storage and served by the plugin's `readiumZipServiceWorker.js`, so audio, FXL frames and resources work as with a served publication. Image-only CBZs get a manifest generated automatically. The archive is deleted when the publication closes or another one opens, so its URL cannot be reopened.
+  Serve the worker in the app's base directory and add a `web/flutter_bootstrap.js` that loads Flutter without its own service worker; see the [setup](https://github.com/Notalib/flutter_readium/blob/main/docs/getting-started/installation.md#zipped-publications-optional).
+- **Web: `ttsGetAvailableVoices` marks the voice read-aloud uses when the app has chosen none.**
+  For each language, the voice the plugin picks by default now has `active: true`, so apps can show it in their voice picker instead of an empty field.
+  Android keeps `active` for the app's chosen voice, and iOS does not set it. See [ADR 0003](https://github.com/Notalib/flutter_readium/blob/main/docs/adr/0003-tts-default-voice.md).
+- **`Locator.locations.progressionEnd` reports where the visible part of the resource ends.**
+  `progression` only marks the top of the viewport, so it cannot tell whether the end of a chapter is on screen. The new value (0–1, the bottom edge in scroll mode, the last visible column when paginated) reaches 1 once the resource end is visible. Emitted on iOS, Android and web.
+- **iOS, Android: TTS can play audio from your own voice engine.**
+  `ttsSetExternalEngine` takes a function that turns each utterance into an audio file, so apps can use on-device neural voices or a cloud TTS API instead of the platform voices.
+  Readium keeps splitting, highlighting and navigation. See [Custom TTS Engine](https://github.com/Notalib/flutter_readium/blob/main/docs/guides/custom-tts-engine.md).
+- **iOS: apps can keep the microphone available while a book plays.**
+  Playback used an output-only audio session and deactivated it when a book closed, which cut off wake-word detection and voice commands.
+  Call `setAudioSessionConfig(const AudioSessionConfig(keepMicrophoneAvailable: true))` before enabling playback. See [Microphone during playback](https://github.com/Notalib/flutter_readium/blob/main/docs/guides/microphone-during-playback.md).
+
+### Changed
+
+- **Web: TTS no longer emits `onTextLocatorChanged`.**
+  Read-aloud sent a text locator for every spoken paragraph, on top of the visual reader's own, so with synchronization off the text locator moved while the page stayed put. As on iOS and Android, track TTS progress from `onTimebasedPlayerStateChanged`; `onTextLocatorChanged` follows the visual reader only.
+
+### Fixed
+
+- **iOS: tapping an image in an EPUB did not turn the page or toggle the controls when `onImageTapped` was not set.**
+  The image-tap handler consumed every image tap, so a full-page image such as a cover stopped reacting to taps. Image taps now take priority over page turns only when the widget has an `onImageTapped` callback. ([#351](https://github.com/Notalib/flutter_readium/issues/351))
+- **Android PDF navigation no longer hangs when the reader closes during startup.**
+  Pending navigation and preference updates stop waiting when the reader closes.
+  `goToLocator` returns `false` if the reader closes before the jump.
+- **Android now reports rejected EPUB, PDF and comic navigation requests.**
+  `goToLocator` could return `true` even when the visual navigator rejected a jump.
+  It now returns `false` in that case.
+- **Android, iOS: fix restoring and seeking in narrated books.**
+  Books with multiple audio tracks for the same text resource could play the wrong
+  track after restoring a position or seeking to a text anchor. Unambiguous anchors
+  now identify the track, preserving any saved audio time.
+- **Android: `goToLocator` returns `false` when synchronized narration has no audio for the target.**
+  It previously always returned `true`, even when the target text anchor had no narration audio
+  and playback stayed where it was. It also returns `false` when no publication is open. Other
+  failed jumps can still return `true` (#370).
+- **Android: an audiobook locator could lack progression and `tocHref` after a chapter skip while paused.**
+  After `goToLocator` (for example `skipToNextTOC`) on a paused audiobook, the timebased state kept the requested locator as given: a ToC-built one has only `t=`, so `progression`, `totalProgression` and `tocHref` were missing until playback resumed.
+  The state now gets the player's locator at the landed position, as on iOS. A seek that does not land no longer replaces the current locator.
+- **Android: decorations without a `tint` were dropped.**
+  `applyDecorations` threw while parsing a decoration style with no `tint`, so the decoration never rendered, although `tint` is optional in the Dart model.
+  The tint is now read as optional.
+- **Android: tapping an image near the page edge opened the image and turned the page at the same time.**
+  The tap was reported to `onImageTapped` but still reached the page-turn and controls handling. When `onImageTapped` is set, an image tap now only calls the callback, as on iOS.
+  An image inside a link now only follows the link and no longer calls `onImageTapped`.
+- **DRM-protected publications that can't be unlocked now fail to open instead of crashing the reader.**
+  On iOS, opening an EPUB or PDF reader for an LCP- or Adobe-protected publication crashed the app; on Android the reader opened but could not decrypt the content. `openPublication` now throws a `ReadiumException` with `ReadiumErrorCode.forbidden` on both platforms.
+- **Web: EPUB `goToProgression()` now stays in the current resource.**
+  It treated the value as a fraction of the whole publication, so a chapter timeline at 10% could jump to an earlier chapter. It now goes to that progression in the current resource, as on iOS and Android. Comics and fixed-layout EPUBs keep spanning the publication's pages.
+- **Web: EPUB text locators now carry the chapter title.**
+  `onTextLocatorChanged` locators had no `title`, because the positions list they come from has none. They now take it from the table of contents entry, as on iOS and Android, and TTS player states do the same.
+- **Web: Space and arrow keys typed into the app turned the reader's page.**
+  The reader listened for keys on the whole page, so keys typed into text fields, or keys the app had already handled, also turned the page. It now ignores those, and stops listening when the reader closes.
+- **Web: Space or an arrow key pressed with Shift, Ctrl, Alt or Meta turned the page.**
+  The reader now ignores keys pressed with a modifier, matching iOS and Android.
+- **Web: TTS player states now carry the reading position.**
+  During read-aloud, `onTimebasedPlayerStateChanged` locators had no `position`, `progression`, `totalProgression` or `title`, and paused, ended and failure states also lacked `tocHref`, so an app could not show the chapter or progress, or skip chapters.
+  They now carry all of these, as on iOS and Android. `progression` is the spoken element's index over the resource's element count, as on Android.
+- **Web: TTS skip-back at a chapter's first paragraph now goes to the previous chapter.**
+  It jumped to the last paragraph of the same chapter instead, because upstream's content iterator wraps a negative index to the end of the resource.
+- **Web: TTS word boundaries highlighted the text block instead of the spoken word.**
+  A word boundary resolved to its whole segment, so a single-segment paragraph got no range decoration and spotlight showed nothing. The range decoration now marks each spoken word, also at fast rates and when the engine reports no word length.
+- **Web: `totalProgression` no longer runs ahead within long chapters.**
+  In a chapter spanning several positions, EPUB text locators reported up to almost one position too far, then jumped at each position boundary, because the chapter's progression was added to the current position.
+  It is now interpolated over the chapter's positions, so it stays inside the reported `position`.
+- **Web: audiobook locators after a jump now carry `title`, `tocHref`, `progression` and a `t=` time, like on iOS and Android.**
+  After a jump to a locator, such as a ToC jump, a chapter skip or a restored position, the audio locator kept the caller's fields, so it could lack a title, progression and time, and `tocHref` was never set. Apps that validate bookmarks dropped them. The same applied to a jump while the audiobook was stopped.
+  The title and `tocHref` now come from the ToC entry playing at the current time, or the file's ToC entry, falling back to the track title. Missing time fields are filled from playback.
+- **Web: narration resumes from the right audio file when several files narrate one chapter.**
+  When those files restart their clocks, a saved position could resume in whichever file first had the saved time. As on Android and iOS, the saved text anchor now picks the file when it is in exactly one, and playback resumes at the saved time.
+  Bookmarks saved on Android, which keep the anchor only in `cssSelector`, now also resume at their anchor on web.
+- **Web: read-aloud no longer races to the end of the book when the browser speech engine is stuck.**
+  A stuck Chrome `speechSynthesis` ends every utterance instantly without starting it, and the navigator advanced on each one.
+  It now re-speaks once and then reports `failure` instead of advancing.
+- **iOS and Android: a locator lost its title when the matching table-of-contents entry had no title.**
+  The plugin overwrote the locator's title with the entry's missing title, so the title the toolkit had set came out empty. It now keeps the existing title, including for media-overlay (sync narration) text locators.
+  On iOS those overlay locators now also start from the reading-order title, as on Android, and Android overlay locators report no title as `null` instead of an empty string.
+- **iOS: TTS could stay silent while its state still said `playing`, after music or other audio from another app.**
+  TTS now pauses when a call, Siri or another app takes the audio, and reports `paused`.
+  When the system asks it to resume, it restarts the interrupted sentence.
+- **iOS: an unparsable locator passed to `go` on a PDF reader no longer crashes the app.**
+  The PDF reader force-unwrapped the parsed locator. It now logs a warning and returns without navigating, as the EPUB reader already did.
+- **iOS: every `ttsEnable` left the previous TTS session in memory.**
+  The speech synthesizer and the lock-screen controls kept it alive. Sessions are now freed when they end.
+- **iOS: lock-screen and headset buttons could misbehave during TTS.**
+  Play/pause on paused TTS started over from where the session began, and after several `play()` calls one press ran several times.
+  It now continues from the paused sentence, and each press runs once.
+- **iOS: lock-screen and headset buttons ran several times after `audioSetPreferences`.**
+  Each call added another set of remote-command handlers, so one press seeked several times or toggled play/pause back. Each press now runs once, and a closed session removes its handlers.
+- **iOS: one invalid decoration dropped its whole group.**
+  A decoration that failed to parse made the call fail with a `JSON mapping error`, so none of the group was shown. iOS now skips and logs that decoration and applies the rest, matching Android and web.
+- **iOS: scroll mode no longer reports `currentPage`/`totalPages`.**
+  A typo in the scroll-mode check made the helper compute column-based page counts while scrolling. They are now left out in scroll mode.
+
 ## [0.10.2] - 2026-11-30
 
 ### Changed
